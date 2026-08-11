@@ -1546,7 +1546,11 @@ export default function HomeScreen() {
             {[
               {
                 title: 'LIVE DATA',
-                body: 'The map shows current NOAA buoy readings, updated every 30 minutes. Each buoy label shows swell height (ft), interval (s), and a direction arrow indicating where the swell is coming from. Tap any buoy to see a detail card with all available readings.',
+                body: 'The map shows current NOAA buoy readings, updated every 30 minutes. Each buoy label shows swell height (ft), interval (s), and direction. The degree number shows where the swell comes from, while the arrow points where it is traveling. Tap any buoy to see a detail card with all available readings.',
+              },
+              {
+                title: 'READING THE ARROWS',
+                body: 'Arrow length represents swell height. Arrow width represents the interval between waves. For example, a 3 ft swell at 8 seconds has a short, narrow arrow. A 6 ft swell at 15 seconds has a longer, wider arrow.',
               },
               {
                 title: 'MAP NAVIGATION',
