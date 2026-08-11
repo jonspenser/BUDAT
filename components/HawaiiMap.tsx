@@ -147,7 +147,8 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, onB
     const swH = d?.SwH ?? d?.WVHT ?? null;
     const swP = d?.SwP ?? d?.DPD ?? null;
     const swellFeet = swH !== null ? swH * 3.28084 : null;
-    const arrowLen = swellFeet !== null ? Math.max(3, Math.min(48, swellFeet * 2.6)) : 8;
+    // Scale arrow length through 25 ft while preserving the map-safe 48 pt ceiling.
+    const arrowLen = swellFeet !== null ? Math.max(3, Math.min(48, swellFeet * (48 / 25))) : 8;
     const arrowWid = swP !== null ? Math.max(3, Math.min(18, swP * 0.65)) : 6;
 
     const fName = 11;
