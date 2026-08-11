@@ -1398,31 +1398,7 @@ export default function HomeScreen() {
             >
               <Text style={[styles.howToButtonText, { color: theme.accent }]}>HOW TO USE BUDAT</Text>
             </TouchableOpacity>
-            <Text style={[styles.settingsLabel, { color: theme.accent }]}>HISTORICAL DATA RANGE</Text>
-            <Text style={[styles.settingsHelp, { color: theme.muted }]}>Choose how many days BUDAT downloads before historical playback.</Text>
-            <View style={styles.dayOptions}>
-              {[1, 2, 3, 5, 7].map(days => (
-                <TouchableOpacity
-                  key={days}
-                  style={[
-                    styles.dayOption,
-                    { borderColor: theme.accent },
-                    days === historicalDays && { backgroundColor: theme.accent },
-                  ]}
-                  onPress={() => {
-                    setHistoricalPlaying(false);
-                    setHistoricalPlaybackHour(0);
-                    setHistoricalDays(days);
-                  }}
-                >
-                  <Text style={[styles.dayOptionText, { color: days === historicalDays ? theme.background : theme.accent }]}>
-                    {days} {days === 1 ? 'DAY' : 'DAYS'}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-            <Text style={[styles.settingsSelection, { color: theme.muted }]}>CURRENT: {historicalDays * 24} HOURS</Text>
-            <Text style={[styles.settingsLabel, { color: theme.accent, marginTop: 34 }]}>PRIORITY BUOY</Text>
+            <Text style={[styles.settingsLabel, { color: theme.accent }]}>PRIORITY BUOY</Text>
             <Text style={[styles.settingsHelp, { color: theme.muted }]}>This buoy’s wave height and period appear in the header.</Text>
             <View style={styles.priorityOptions}>
               {NEARSHORE_STATIONS.map(station => (
@@ -1511,6 +1487,30 @@ export default function HomeScreen() {
                 </View>
               </View>
             ))}
+            <Text style={[styles.settingsLabel, { color: theme.accent, marginTop: 34 }]}>HISTORICAL DATA RANGE</Text>
+            <Text style={[styles.settingsHelp, { color: theme.muted }]}>Choose how many days BUDAT downloads before historical playback.</Text>
+            <View style={styles.dayOptions}>
+              {[1, 2, 3, 5, 7].map(days => (
+                <TouchableOpacity
+                  key={days}
+                  style={[
+                    styles.dayOption,
+                    { borderColor: theme.accent },
+                    days === historicalDays && { backgroundColor: theme.accent },
+                  ]}
+                  onPress={() => {
+                    setHistoricalPlaying(false);
+                    setHistoricalPlaybackHour(0);
+                    setHistoricalDays(days);
+                  }}
+                >
+                  <Text style={[styles.dayOptionText, { color: days === historicalDays ? theme.background : theme.accent }]}>
+                    {days} {days === 1 ? 'DAY' : 'DAYS'}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <Text style={[styles.settingsSelection, { color: theme.muted }]}>CURRENT: {historicalDays * 24} HOURS</Text>
           </ScrollView>
         </SafeAreaView>
       </Modal>
