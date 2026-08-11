@@ -613,7 +613,9 @@ interface BuoyGridProps {
   historicalPlaybackHours?: number;
   historicalPreloadProgress?: number;
   historicalPlaybackRate?: number;
+  historicalPlaybackPrepared?: boolean;
   onToggleHistoricalPlay?: () => void;
+  onHistoricalScrub?: (hour: number) => void;
   onHistoricalSpeedBack?: () => void;
   onHistoricalSpeedForward?: () => void;
   onExitHistorical?: () => void;
@@ -637,7 +639,9 @@ const BuoyGrid = React.memo(function BuoyGrid({
   historicalPlaybackHours = 48,
   historicalPreloadProgress = 0,
   historicalPlaybackRate = 1,
+  historicalPlaybackPrepared = false,
   onToggleHistoricalPlay,
+  onHistoricalScrub,
   onHistoricalSpeedBack,
   onHistoricalSpeedForward,
   onExitHistorical,
@@ -659,6 +663,12 @@ const BuoyGrid = React.memo(function BuoyGrid({
   // and reveal the controls as soon as a clear one-finger upward swipe occurs.
   const swipeStartY = useRef<number | null>(null);
   const swipeTriggered = useRef(false);
+  const [playheadWidth, setPlayheadWidth] = useState(0);
+  const scrubPlayhead = useCallback((locationX: number) => {
+    if (!historicalPlaybackPrepared || playheadWidth <= 0) return;
+    const fraction = Math.max(0, Math.min(1, locationX / playheadWidth));
+    onHistoricalScrub?.(Math.round(fraction * historicalPlaybackHours));
+  }, [historicalPlaybackHours, historicalPlaybackPrepared, onHistoricalScrub, playheadWidth]);
   return (
     <View
       style={{ flex: 1, overflow: 'visible', backgroundColor: theme.background, zIndex: historicalMode ? 5 : 0 }}
@@ -753,8 +763,15 @@ const BuoyGrid = React.memo(function BuoyGrid({
               </View>
             </View>
           ) : null}
-          {historicalPlaying && !historicalPreloading && (
-            <View style={[historicalStyles.playheadStrip, { bottom: 8 }]} pointerEvents="none">
+          {historicalPlaybackPrepared && !historicalPreloading && (
+            <View
+              style={[historicalStyles.playheadStrip, { bottom: 8 }]}
+              onLayout={event => setPlayheadWidth(event.nativeEvent.layout.width)}
+              onStartShouldSetResponder={() => true}
+              onMoveShouldSetResponder={() => true}
+              onResponderGrant={event => scrubPlayhead(event.nativeEvent.locationX)}
+              onResponderMove={event => scrubPlayhead(event.nativeEvent.locationX)}
+            >
               <View style={[historicalStyles.playheadTrack, { backgroundColor: theme.accentDim }]} />
               <View
                 style={[
@@ -821,12 +838,12 @@ const historicalStyles = StyleSheet.create({
     position: 'absolute',
     left: 12,
     right: 12,
-    height: 14,
+    height: 24,
     zIndex: 19,
   },
   playheadTrack: {
     position: 'absolute',
-    top: 6,
+    top: 11,
     left: 0,
     right: 0,
     height: 2,
@@ -834,7 +851,7 @@ const historicalStyles = StyleSheet.create({
   },
   playheadLine: {
     position: 'absolute',
-    top: 2,
+    top: 5,
     width: 2,
     height: 10,
     marginLeft: -1,
@@ -922,7 +939,8 @@ export default function HomeScreen() {
   const [historicalPreloading, setHistoricalPreloading] = useState(false);
   const [historicalPreloadProgress, setHistoricalPreloadProgress] = useState(0);
   const [historicalPlaybackHour, setHistoricalPlaybackHour] = useState(0);
-  const [historicalPlaybackRate, setHistoricalPlaybackRate] = useState(1);
+  const [historicalPlaybackRate, setHistoricalPlaybackRate] = useState(2);
+  const [historicalPlaybackPrepared, setHistoricalPlaybackPrepared] = useState(false);
   const [historicalDays, setHistoricalDays] = useState(2);
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [howToVisible, setHowToVisible] = useState(false);
@@ -1116,11 +1134,13 @@ export default function HomeScreen() {
   }, [nwBuoy, neBuoy, hanalei, waimeaBay, pauwela, barberspt, hilo, lanai, swBuoy, seBuoy, refetchTides, refetchWind]);
 
   const handleHistoricalDateChange = useCallback((date: HistoricalDate) => {
+    setHistoricalPlaybackPrepared(false);
     setHistoricalDate(date);
   }, []);
 
   const handleSwipeUpToHistorical = useCallback(() => {
     setHistoricalPlaying(false);
+    setHistoricalPlaybackPrepared(false);
     setHistoricalQueryDate(null);
     setHistoricalMode(true);
     setHistoricalControlsOpen(true);
@@ -1162,7 +1182,11 @@ export default function HomeScreen() {
       setHistoricalPlaying(false);
       return;
     }
-    setHistoricalPlaybackRate(1);
+    if (historicalPlaybackPrepared) {
+      setHistoricalPlaying(true);
+      return;
+    }
+    setHistoricalPlaybackRate(2);
     setHistoricalControlsOpen(false);
     historicalPlaybackStartRef.current = { ...historicalDate, hour: historicalDate.hour ?? 0 };
     setHistoricalQueryDate(historicalDate);
@@ -1173,14 +1197,36 @@ export default function HomeScreen() {
       await prefetchHistoricalHours(nearshoreIds, historicalDate, historicalPlaybackHours, (completed, total) => {
         setHistoricalPreloadProgress(total === 0 ? 1 : completed / total);
       });
+      setHistoricalPlaybackPrepared(true);
       setHistoricalPlaying(true);
     } finally {
       setHistoricalPreloading(false);
     }
-  }, [historicalDate, historicalPlaybackHours, historicalPlaying, historicalPreloading, nearshoreIds]);
+  }, [historicalDate, historicalPlaybackHours, historicalPlaybackPrepared, historicalPlaying, historicalPreloading, nearshoreIds]);
+
+  const handleHistoricalScrub = useCallback((hour: number) => {
+    const start = historicalPlaybackStartRef.current;
+    if (!start) return;
+    const nextHour = Math.max(0, Math.min(historicalPlaybackHours, Math.round(hour)));
+    const nextDate = new Date(Date.UTC(
+      start.year, start.month - 1, start.day, (start.hour ?? 0) + nextHour,
+    ));
+    const next: HistoricalDate = {
+      year: nextDate.getUTCFullYear(),
+      month: nextDate.getUTCMonth() + 1,
+      day: nextDate.getUTCDate(),
+      hour: nextDate.getUTCHours(),
+    };
+    if (next.year > MAX_HISTORICAL_YEAR) return;
+    setHistoricalPlaying(false);
+    setHistoricalPlaybackHour(nextHour);
+    setHistoricalQueryDate(next);
+    setHistoricalDate(next);
+  }, [historicalPlaybackHours]);
 
   const handleExitHistorical = useCallback(() => {
     setHistoricalPlaying(false);
+    setHistoricalPlaybackPrepared(false);
     setHistoricalControlsOpen(false);
     setHistoricalQueryDate(null);
     setHistoricalMode(false);
@@ -1219,10 +1265,12 @@ export default function HomeScreen() {
         historicalPlaybackHours={historicalPlaybackHours}
         historicalPreloadProgress={historicalPreloading ? historicalPreloadProgress : historicalLoadProgress}
         historicalPlaybackRate={historicalPlaybackRate}
+        historicalPlaybackPrepared={historicalPlaybackPrepared}
         onHistoricalDateChange={handleHistoricalDateChange}
         onSwipeUp={handleSwipeUpToHistorical}
         onSwipeDown={handleSwipeDownFromHistorical}
         onToggleHistoricalPlay={handleToggleHistoricalPlay}
+        onHistoricalScrub={handleHistoricalScrub}
         onHistoricalSpeedBack={() => handleHistoricalSpeed(-1)}
         onHistoricalSpeedForward={() => handleHistoricalSpeed(1)}
         onExitHistorical={handleExitHistorical}
@@ -1562,7 +1610,7 @@ export default function HomeScreen() {
               },
               {
                 title: 'HISTORICAL PLAYBACK',
-                body: 'Swipe up on the map to enter historical mode. A date and time picker appears — set the window you want to explore, then close it. Use ◀◀ and ▶▶ to rewind or fast-forward through stored readings, and ▶ to play them in sequence. The playhead at the bottom of the map tracks your position. Press LIVE or swipe down to return to live data. If you close the picker without changing the date or time, BUDAT skips the reload and goes straight back to live.',
+                body: 'Swipe up on the map to enter historical mode. A date and time picker appears — set the window you want to explore, then close it. Use ◀◀ and ▶▶ to rewind or fast-forward through stored readings. Press ▶ to play, Ⅱ to pause, and ▶ again to resume. Drag the playhead at the bottom of the map to scrub manually through time. Press LIVE or swipe down to return to live data. If you close the picker without changing the date or time, BUDAT skips the reload and goes straight back to live.',
               },
               {
                 title: 'PRIORITY BUOY',
