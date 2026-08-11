@@ -29,7 +29,7 @@
       "jsEngine": "hermes",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSUserNotificationUsageDescription": "Receive alerts when saved swell conditions are detected at offshore buoys.",
+        "NSUserNotificationUsageDescription": "Receive configurable height, interval, and growing-swell alerts from selected buoys.",
         "NSLocationWhenInUseUsageDescription": "BUDAT uses your location to find the nearest tide station."
       },
       "buildNumber": "101"

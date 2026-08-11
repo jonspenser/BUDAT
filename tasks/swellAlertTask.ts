@@ -3,7 +3,7 @@ import * as BackgroundFetch from 'expo-background-fetch';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { checkAndNotify } from '../hooks/useSwellAlerts';
 import { SwellRecord } from '../hooks/useSwellLog';
-import { evaluatePriorityAlert, loadPriorityAlert } from '../hooks/usePriorityBuoyAlert';
+import { evaluateAllBuoyAlerts, loadBuoyAlerts } from '../hooks/useBuoyAlerts';
 
 const TASK_NAME = 'SWELL_ALERT_CHECK';
 
@@ -13,9 +13,9 @@ TaskManager.defineTask(TASK_NAME, async () => {
     const records: SwellRecord[] = raw ? JSON.parse(raw) : [];
     const enabled = records.filter(r => r.alertEnabled && r.offshoreFingerprint?.length);
     if (enabled.length) await checkAndNotify(enabled);
-    const priority = await loadPriorityAlert();
-    if (priority.enabled) await evaluatePriorityAlert(priority);
-    return enabled.length || priority.enabled
+    const buoyAlerts = await loadBuoyAlerts();
+    if (buoyAlerts.some(alert => alert.enabled)) await evaluateAllBuoyAlerts(buoyAlerts);
+    return enabled.length || buoyAlerts.some(alert => alert.enabled)
       ? BackgroundFetch.BackgroundFetchResult.NewData
       : BackgroundFetch.BackgroundFetchResult.NoData;
   } catch {

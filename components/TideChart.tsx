@@ -10,6 +10,8 @@ interface Props {
   height: number;
   theme: Theme;
   dayOffset?: number;
+  historicalDate?: { year: number; month: number; day: number } | null;
+  playheadHour?: number | null;
 }
 
 const PAD_LEFT = 8;
@@ -35,7 +37,7 @@ function dayOffsetLabel(offset: number): string {
   return `${days[d.getDay()]}  ${months[d.getMonth()]} ${d.getDate()}`;
 }
 
-export default function TideChart({ predictions, width, height, theme, dayOffset = 0 }: Props) {
+export default function TideChart({ predictions, width, height, theme, dayOffset = 0, historicalDate, playheadHour }: Props) {
   const CHART_HEIGHT = Math.max(height, PAD_TOP + PAD_BOT + 40);
   const chartW = Math.max(width - PAD_LEFT - PAD_RIGHT, 1);
   const chartH = CHART_HEIGHT - PAD_TOP - PAD_BOT;
@@ -46,8 +48,10 @@ export default function TideChart({ predictions, width, height, theme, dayOffset
     if (predictions.length < 2) return empty;
 
     // Target date based on dayOffset (local time)
-    const targetD = new Date();
-    targetD.setDate(targetD.getDate() + dayOffset);
+    const targetD = historicalDate
+      ? new Date(historicalDate.year, historicalDate.month - 1, historicalDate.day)
+      : new Date();
+    if (!historicalDate) targetD.setDate(targetD.getDate() + dayOffset);
     const targetDate = `${targetD.getFullYear()}-${String(targetD.getMonth()+1).padStart(2,'0')}-${String(targetD.getDate()).padStart(2,'0')}`;
 
     // Map any prediction time → hours relative to target day midnight.
@@ -118,9 +122,9 @@ export default function TideChart({ predictions, width, height, theme, dayOffset
 
     // Current time (Hawaii = UTC-10)
     const nowD = new Date(Date.now() - 10 * 60 * 60 * 1000);
-    const nowHour = nowD.getUTCHours() + nowD.getUTCMinutes() / 60;
-    const nowHr24 = nowD.getUTCHours();
-    const nowMin = nowD.getUTCMinutes();
+    const nowHour = playheadHour ?? (nowD.getUTCHours() + nowD.getUTCMinutes() / 60);
+    const nowHr24 = Math.floor(nowHour);
+    const nowMin = playheadHour != null ? Math.round((nowHour % 1) * 60) : nowD.getUTCMinutes();
     const isPm = nowHr24 >= 12;
     const hr12 = nowHr24 % 12 || 12;
     const nowLabel = `${hr12}:${String(nowMin).padStart(2, '0')}${isPm ? 'p' : 'a'}`;
@@ -160,12 +164,14 @@ export default function TideChart({ predictions, width, height, theme, dayOffset
     });
 
     return { path: pathStr, xTicks: xTickArr, hiloMarkers: hiloArr, now: nowX, nowY: nowYVal, nowHeight: nowHt, nowLabel };
-  }, [predictions, chartW, chartH]);
+  }, [predictions, chartW, chartH, dayOffset, historicalDate?.year, historicalDate?.month, historicalDate?.day, playheadHour]);
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
-      <Text style={[styles.dayLabel, { color: dayOffset === 0 ? theme.accent : theme.muted }]}>
-        {dayOffsetLabel(dayOffset)}
+      <Text style={[styles.dayLabel, { color: historicalDate || dayOffset === 0 ? theme.accent : theme.muted }]}>
+        {historicalDate
+          ? `${historicalDate.year}-${String(historicalDate.month).padStart(2, '0')}-${String(historicalDate.day).padStart(2, '0')}`
+          : dayOffsetLabel(dayOffset)}
       </Text>
       <Svg width={width} height={CHART_HEIGHT}>
 
@@ -217,7 +223,7 @@ export default function TideChart({ predictions, width, height, theme, dayOffset
         ) : null}
 
         {/* Current time dot — today only */}
-        {dayOffset === 0 && now !== null && nowY !== null && nowHeight !== null &&
+        {(historicalDate || dayOffset === 0) && now !== null && nowY !== null && nowHeight !== null &&
           now >= 0 && now <= chartW && (
           <Circle
             cx={PAD_LEFT + now}

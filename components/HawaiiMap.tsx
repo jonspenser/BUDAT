@@ -25,7 +25,6 @@ interface Props {
   onSwipeDown?: () => void;
   isHistorical?: boolean;
   historicalLoading?: boolean;
-  priorityStationId?: string;
 }
 
 interface ViewTransform {
@@ -54,7 +53,7 @@ function arrowPoints(cx: number, cy: number, len: number, wid: number, travelDeg
   return pts.map(([px, py]) => `${cx + px * cos - py * sin},${cy + px * sin + py * cos}`).join(' ');
 }
 
-function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, onBuoyPress, onSwipeUp, onSwipeDown, isHistorical, historicalLoading, priorityStationId }: Props) {
+function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, onBuoyPress, onSwipeUp, onSwipeDown, isHistorical, historicalLoading }: Props) {
   const { lonMin, lonMax, latMin, latMax } = MAP_BOUNDS;
 
   // Zoom/pan happens inside the SVG (vector re-render) so everything stays
@@ -265,14 +264,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, onB
             ))}
           </G>
           <G>
-            {nearshoreStations.map((station) => {
-              if (station.id === priorityStationId) return null;
-              return renderStation(station);
-            })}
-            {priorityStationId && (() => {
-              const ps = nearshoreStations.find(s => s.id === priorityStationId);
-              return ps ? renderStation(ps) : null;
-            })()}
+            {nearshoreStations.map(renderStation)}
           </G>
         </Svg>
       </View>

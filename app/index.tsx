@@ -26,12 +26,13 @@ import { useWindData } from '../hooks/useWindData';
 import { requestNotificationPermission } from '../hooks/useSwellAlerts';
 import { registerSwellAlertTask } from '../tasks/swellAlertTask';
 import {
-  DEFAULT_PRIORITY_ALERT,
-  evaluatePriorityAlert,
-  loadPriorityAlert,
-  PriorityBuoyAlertConfig,
-  savePriorityAlert,
-} from '../hooks/usePriorityBuoyAlert';
+  BuoyAlertConfig,
+  defaultBuoyAlert,
+  evaluateBuoyAlert,
+  loadBuoyAlerts,
+  saveBuoyAlerts,
+  sendTestBuoyAlert,
+} from '../hooks/useBuoyAlerts';
 import { prefetchHistoricalHours, useHistoricalData } from '../hooks/useHistoricalData';
 import { useTheme } from '../hooks/useTheme';
 import { Theme } from '../constants/colors';
@@ -40,10 +41,8 @@ import { useGPSStation } from '../hooks/useGPSStation';
 import HawaiiMap from '../components/HawaiiMap';
 import HistoricalDateEntry, { HistoricalDate } from '../components/HistoricalDateEntry';
 import TideChart from '../components/TideChart';
-import { ExtensionStorage } from '@bacons/apple-targets';
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
-const widgetStorage = Platform.OS === 'ios' ? new ExtensionStorage('group.com.budat.app') : null;
 // Give the map's southern buoy labels a little more vertical room. This moves
 // the map/tide boundary down toward the KAHULUI heading without moving labels.
 const TIDE_H = Math.floor(SCREEN_H * 0.38) - 24;
@@ -290,36 +289,6 @@ function GearIcon({ size, color }: { size: number; color: string }) {
       />
       <Circle cx={12} cy={12} r={3} fill="none" stroke={color} strokeWidth={2} />
     </Svg>
-  );
-}
-
-function PrioritySparkline({ readings, color, muted, svgWidth = 78, svgHeight = 35 }: { readings: BuoyReading[]; color: string; muted: string; svgWidth?: number; svgHeight?: number }) {
-  const points = readings
-    .filter(reading => (reading.SwH ?? reading.WVHT) != null)
-    .slice(0, 100);
-  if (points.length === 0) {
-    return <Text style={[styles.sparklineEmpty, { color: muted }]}>24H{`\n`}--</Text>;
-  }
-  const newest = points[0].timestamp.getTime();
-  const day = points
-    .filter(reading => newest - reading.timestamp.getTime() <= 12 * 3600_000)
-    .reverse();
-  const values = day.map(reading => (reading.SwH ?? reading.WVHT) as number);
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const range = Math.max(0.1, max - min);
-  const path = values.map((value, index) => {
-    const x = values.length === 1 ? svgWidth / 2 : (index / (values.length - 1)) * svgWidth;
-    const y = svgHeight - 2 - ((value - min) / range) * (svgHeight - 4);
-    return `${index === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
-  }).join(' ');
-  return (
-    <View style={[styles.sparklineWrap, { width: svgWidth + 8, height: svgHeight + 14 }]}>
-      <Svg width={svgWidth} height={svgHeight}>
-        <Path d={path} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" />
-      </Svg>
-      <Text style={[styles.sparklineLabel, { color: muted }]}>12H</Text>
-    </View>
   );
 }
 
@@ -599,7 +568,6 @@ interface BuoyGridProps {
   nearshoreData: Record<string, BuoyReading | null>;
   theme: Theme;
   onBuoyPress: (id: string) => void;
-  priorityStationId?: string;
   historicalMode?: boolean;
   controlsOpen?: boolean;
   historicalDate?: HistoricalDate;
@@ -625,7 +593,6 @@ const BuoyGrid = React.memo(function BuoyGrid({
   nearshoreData,
   theme,
   onBuoyPress,
-  priorityStationId,
   historicalMode,
   controlsOpen,
   historicalDate,
@@ -731,7 +698,6 @@ const BuoyGrid = React.memo(function BuoyGrid({
           onSwipeDown={guardedSwipeDown}
           isHistorical={historicalMode}
           historicalLoading={historicalLoading}
-          priorityStationId={priorityStationId}
         />
         {controlsOpen && (
           <View style={historicalStyles.watermarkWrap} pointerEvents="none">
@@ -942,11 +908,12 @@ export default function HomeScreen() {
   const [historicalPlaybackRate, setHistoricalPlaybackRate] = useState(2);
   const [historicalPlaybackPrepared, setHistoricalPlaybackPrepared] = useState(false);
   const [historicalDays, setHistoricalDays] = useState(2);
+  const [historicalTideMode, setHistoricalTideMode] = useState<'with-swell' | 'separate'>('with-swell');
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [howToVisible, setHowToVisible] = useState(false);
-  const [priorityBuoyId, setPriorityBuoyId] = useState('51205');
-  const [priorityAlert, setPriorityAlert] = useState<PriorityBuoyAlertConfig>(DEFAULT_PRIORITY_ALERT);
-  const [priorityAlertLoaded, setPriorityAlertLoaded] = useState(false);
+  const [buoyAlerts, setBuoyAlerts] = useState<BuoyAlertConfig[]>([]);
+  const [selectedAlertBuoyId, setSelectedAlertBuoyId] = useState(NEARSHORE_STATIONS[0].id);
+  const [buoyAlertsLoaded, setBuoyAlertsLoaded] = useState(false);
   const historicalPlaybackHours = historicalDays * 24;
   const historicalPlaybackStartRef = useRef<HistoricalDate | null>(null);
   const historicalOpenDateRef = useRef<HistoricalDate | null>(null);
@@ -994,61 +961,55 @@ export default function HomeScreen() {
   const { data: historicalData, loading: historicalLoading, progress: historicalLoadProgress } =
     useHistoricalData(nearshoreIds, historicalMode ? historicalQueryDate : null);
   const displayedNearshoreData = historicalMode && historicalQueryDate ? historicalData : nearshoreData;
-  const priorityStation = NEARSHORE_STATIONS.find(station => station.id === priorityBuoyId);
-  // Header priority data is always live, even while the map is in historical mode.
-  const priorityReading = nearshoreData[priorityBuoyId];
-  const priorityHistory = nearshoreHistory[priorityBuoyId] ?? [];
-  const priorityHeight = priorityReading?.SwH ?? priorityReading?.WVHT ?? null;
-  const priorityPeriod = priorityReading?.SwP ?? priorityReading?.DPD ?? null;
-  const priorityDirection = priorityReading?.SwD ?? priorityReading?.MWD ?? null;
-
-  useEffect(() => {
-    if (!widgetStorage) return;
-    widgetStorage.set('priorityStationId', priorityBuoyId);
-    widgetStorage.set('priorityStationName', priorityStation?.name ?? priorityBuoyId);
-    if (priorityHeight != null) widgetStorage.set('priorityHeightFt', priorityHeight * 3.28084);
-    if (priorityPeriod != null) widgetStorage.set('priorityPeriod', priorityPeriod);
-    if (priorityDirection != null) widgetStorage.set('priorityDirection', priorityDirection);
-    ExtensionStorage.reloadWidget('BUDATPriorityBuoy');
-  }, [priorityBuoyId, priorityDirection, priorityHeight, priorityPeriod, priorityStation?.name]);
-
-  useEffect(() => {
-    loadPriorityAlert().then(config => {
-      setPriorityAlert(config);
-      setPriorityBuoyId(config.stationId);
-      setPriorityAlertLoaded(true);
+  const selectedBuoyAlert = buoyAlerts.find(alert => alert.stationId === selectedAlertBuoyId)
+    ?? defaultBuoyAlert(selectedAlertBuoyId);
+  const updateSelectedBuoyAlert = useCallback((update: Partial<BuoyAlertConfig>) => {
+    setBuoyAlerts(current => {
+      const existing = current.find(alert => alert.stationId === selectedAlertBuoyId)
+        ?? defaultBuoyAlert(selectedAlertBuoyId);
+      return [...current.filter(alert => alert.stationId !== selectedAlertBuoyId), { ...existing, ...update, wasTriggered: false }];
     });
+  }, [selectedAlertBuoyId]);
+
+  useEffect(() => {
+    loadBuoyAlerts().then(alerts => { setBuoyAlerts(alerts); setBuoyAlertsLoaded(true); });
   }, []);
 
   useEffect(() => {
-    if (!priorityAlertLoaded) return;
-    const next = { ...priorityAlert, stationId: priorityBuoyId };
-    savePriorityAlert(next).catch(() => {});
-    if (next.enabled) registerSwellAlertTask().catch(() => {});
-  }, [priorityAlert, priorityAlertLoaded, priorityBuoyId]);
+    if (!buoyAlertsLoaded) return;
+    saveBuoyAlerts(buoyAlerts).catch(() => {});
+    if (buoyAlerts.some(alert => alert.enabled)) registerSwellAlertTask().catch(() => {});
+  }, [buoyAlerts, buoyAlertsLoaded]);
 
   useEffect(() => {
-    if (!priorityAlertLoaded || !priorityAlert.enabled || priorityHistory.length === 0) return;
-    evaluatePriorityAlert({ ...priorityAlert, stationId: priorityBuoyId }, priorityHistory)
-      .then(triggered => {
-        setPriorityAlert(current => current.wasTriggered === triggered
-          ? current
-          : { ...current, wasTriggered: triggered });
-      })
-      .catch(() => {});
-  }, [priorityAlert, priorityAlertLoaded, priorityBuoyId, priorityHistory]);
+    if (!buoyAlertsLoaded) return;
+    buoyAlerts.filter(alert => alert.enabled).forEach(alert => {
+      const rows = nearshoreHistory[alert.stationId] ?? [];
+      if (!rows.length) return;
+      evaluateBuoyAlert(alert, rows).then(triggered => {
+        if (triggered === alert.wasTriggered) return;
+        setBuoyAlerts(current => current.map(item => item.stationId === alert.stationId
+          ? { ...item, wasTriggered: triggered }
+          : item));
+      }).catch(() => {});
+    });
+  }, [buoyAlertsLoaded, nearshoreHistory]);
 
 
   // ── Station selection ──
   const { station: selectedStation, selectStation } = useSelectedStation();
   const [stationPickerVisible, setStationPickerVisible] = useState(false);
-  const [gpsMode, setGPSMode] = useState(false);
+  const [gpsMode, setGPSMode] = useState(true);
   const { station: gpsStation, status: gpsStatus } = useGPSStation(gpsMode);
   const activeStation = gpsMode && gpsStation ? gpsStation : selectedStation;
+  useEffect(() => {
+    if (gpsStatus === 'denied' || gpsStatus === 'error') setGPSMode(false);
+  }, [gpsStatus]);
 
   // ── Tide data ──
   const [tideOffset, setTideOffset] = useState(0);
-  const { predictions, loading: tidesLoading, refetch: refetchTides } = useTideData(activeStation.tideStationId, tideOffset);
+  const historicalTideDate = historicalMode && historicalTideMode === 'with-swell' ? historicalQueryDate : null;
+  const { predictions, loading: tidesLoading, refetch: refetchTides } = useTideData(activeStation.tideStationId, tideOffset, historicalTideDate);
 
   const { nowTideHeight, nowTideLabel, nowTideState } = useMemo(() => {
     if (predictions.length < 2) return { nowTideHeight: null as number | null, nowTideLabel: '', nowTideState: '' };
@@ -1062,9 +1023,9 @@ export default function HomeScreen() {
     const allHours = predictions.map(p => toHours(p.time));
     const allHeights = predictions.map(p => p.height);
     const nowD = new Date(Date.now() - 10 * 60 * 60 * 1000);
-    const nowHour = nowD.getUTCHours() + nowD.getUTCMinutes() / 60;
-    const hr24 = nowD.getUTCHours();
-    const min = nowD.getUTCMinutes();
+    const nowHour = historicalTideDate ? (historicalQueryDate?.hour ?? 0) : nowD.getUTCHours() + nowD.getUTCMinutes() / 60;
+    const hr24 = Math.floor(nowHour);
+    const min = historicalTideDate ? Math.round((nowHour % 1) * 60) : nowD.getUTCMinutes();
     const isPm = hr24 >= 12;
     const hr12 = hr24 % 12 || 12;
     const nowLabel = `${hr12}:${String(min).padStart(2, '0')}${isPm ? 'p' : 'a'}`;
@@ -1085,7 +1046,7 @@ export default function HomeScreen() {
       }
     }
     return { nowTideHeight: nowHt, nowTideLabel: nowLabel, nowTideState };
-  }, [predictions]);
+  }, [historicalQueryDate?.hour, historicalTideDate, predictions]);
 
   // ── Wind data ──
   const { data: windData, refetch: refetchWind } = useWindData(activeStation.windStationId);
@@ -1103,8 +1064,9 @@ export default function HomeScreen() {
   // ── Tide swipe (left = next day, right = prev day) ──
   const tideSwipeX = useRef<number | null>(null);
   const handleTideSwipeStart = useCallback((e: any) => {
+    if (historicalTideDate) return;
     tideSwipeX.current = e.nativeEvent.pageX;
-  }, []);
+  }, [historicalTideDate]);
   const handleTideSwipeEnd = useCallback((e: any) => {
     if (tideSwipeX.current === null) return;
     const dx = e.nativeEvent.pageX - tideSwipeX.current;
@@ -1254,7 +1216,6 @@ export default function HomeScreen() {
         nearshoreData={displayedNearshoreData}
         theme={theme}
         onBuoyPress={handleBuoyPress}
-        priorityStationId={priorityBuoyId}
         historicalMode={historicalMode}
         controlsOpen={historicalControlsOpen}
         historicalDate={historicalDate}
@@ -1327,6 +1288,8 @@ export default function HomeScreen() {
               height={TIDE_H - WIND_INFO_H}
               theme={theme}
               dayOffset={tideOffset}
+              historicalDate={historicalTideDate}
+              playheadHour={historicalTideDate ? historicalQueryDate?.hour ?? 0 : null}
             />
           </View>
         )}
@@ -1379,30 +1342,7 @@ export default function HomeScreen() {
                 <Text style={[styles.liveButtonText, { color: theme.accent }]}>LIVE</Text>
               </TouchableOpacity>
             </View>
-          ) : (
-            <View style={styles.priorityCluster}>
-              <View style={[styles.priorityHeader, { marginRight: 4 }]}>
-                <Text style={[styles.priorityName, { color: theme.accent, fontSize: 12, lineHeight: 14 }]} numberOfLines={1}>
-                  {priorityStation?.name ?? priorityBuoyId}
-                </Text>
-                <Text style={[styles.priorityValue, { color: theme.accent, fontSize: 13, lineHeight: 15 }]}>
-                  {priorityHeight != null ? `${(priorityHeight * 3.28084).toFixed(1)}ft` : '--'}
-                  {priorityPeriod != null ? ` ${Math.round(priorityPeriod)}s` : ''}
-                </Text>
-                <View style={[styles.priorityDirectionRow, { height: 16 }]}>
-                  {priorityDirection != null && (
-                    <Svg width={14} height={14}>
-                      <Polygon points={arrowPoints(7, 7, 13, (priorityDirection + 180) % 360)} fill={theme.accent} />
-                    </Svg>
-                  )}
-                  <Text style={[styles.priorityDirectionText, { color: theme.accent, fontSize: 13, lineHeight: 15 }]}>
-                    {priorityDirection != null ? `${Math.round(priorityDirection)}°` : '--°'}
-                  </Text>
-                </View>
-              </View>
-              <PrioritySparkline readings={priorityHistory} color={theme.accent} muted={theme.muted} svgWidth={52} svgHeight={24} />
-            </View>
-          )}
+          ) : null}
           <TouchableOpacity
             style={styles.gearButton}
             onPress={() => setSettingsVisible(true)}
@@ -1465,8 +1405,8 @@ export default function HomeScreen() {
                 </TouchableOpacity>
               ))}
             </View>
-            <Text style={[styles.settingsLabel, { color: theme.accent }]}>PRIORITY BUOY</Text>
-            <Text style={[styles.settingsHelp, { color: theme.muted }]}>This buoy’s wave height and period appear in the header.</Text>
+            <Text style={[styles.settingsLabel, { color: theme.accent }]}>BUOY ALERTS</Text>
+            <Text style={[styles.settingsHelp, { color: theme.muted }]}>Select any buoy, then create and customize its alert.</Text>
             <View style={styles.priorityOptions}>
               {NEARSHORE_STATIONS.map(station => (
                 <TouchableOpacity
@@ -1474,12 +1414,12 @@ export default function HomeScreen() {
                   style={[
                     styles.priorityOption,
                     { borderColor: theme.accent },
-                    station.id === priorityBuoyId && { backgroundColor: theme.accent },
+                    station.id === selectedAlertBuoyId && { backgroundColor: theme.accent },
                   ]}
-                  onPress={() => setPriorityBuoyId(station.id)}
+                  onPress={() => setSelectedAlertBuoyId(station.id)}
                 >
                   <Text
-                    style={[styles.priorityOptionText, { color: station.id === priorityBuoyId ? theme.background : theme.accent }]}
+                    style={[styles.priorityOptionText, { color: station.id === selectedAlertBuoyId ? theme.background : theme.accent }]}
                     numberOfLines={1}
                   >
                     {station.name}
@@ -1488,25 +1428,25 @@ export default function HomeScreen() {
               ))}
             </View>
             <View style={styles.alertTitleRow}>
-              <Text style={[styles.settingsLabel, { color: theme.accent }]}>PRIORITY BUOY ALERT</Text>
+              <Text style={[styles.settingsLabel, { color: theme.accent }]}>ALERT FOR {NEARSHORE_STATIONS.find(s => s.id === selectedAlertBuoyId)?.name}</Text>
               <TouchableOpacity
                 style={[
                   styles.alertMaster,
                   { borderColor: theme.accent },
-                  priorityAlert.enabled && { backgroundColor: theme.accent },
+                  selectedBuoyAlert.enabled && { backgroundColor: theme.accent },
                 ]}
                 onPress={async () => {
-                  if (priorityAlert.enabled) {
-                    setPriorityAlert(current => ({ ...current, enabled: false, wasTriggered: false }));
+                  if (selectedBuoyAlert.enabled) {
+                    updateSelectedBuoyAlert({ enabled: false });
                     return;
                   }
                   if (await requestNotificationPermission()) {
-                    setPriorityAlert(current => ({ ...current, enabled: true, wasTriggered: false }));
+                    updateSelectedBuoyAlert({ enabled: true });
                   }
                 }}
               >
-                <Text style={[styles.alertMasterText, { color: priorityAlert.enabled ? theme.background : theme.accent }]}>
-                  {priorityAlert.enabled ? 'ON' : 'OFF'}
+                <Text style={[styles.alertMasterText, { color: selectedBuoyAlert.enabled ? theme.background : theme.accent }]}>
+                  {selectedBuoyAlert.enabled ? 'ON' : 'OFF'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -1516,31 +1456,31 @@ export default function HomeScreen() {
               {
                 key: 'heightEnabled' as const,
                 label: 'HEIGHT REACHES',
-                value: `${priorityAlert.heightFt.toFixed(1)}ft`,
-                down: () => setPriorityAlert(current => ({ ...current, heightFt: Math.max(0.5, current.heightFt - 0.5), wasTriggered: false })),
-                up: () => setPriorityAlert(current => ({ ...current, heightFt: Math.min(50, current.heightFt + 0.5), wasTriggered: false })),
+                value: `${selectedBuoyAlert.heightFt.toFixed(1)}ft`,
+                down: () => updateSelectedBuoyAlert({ heightFt: Math.max(0.5, selectedBuoyAlert.heightFt - 0.5) }),
+                up: () => updateSelectedBuoyAlert({ heightFt: Math.min(50, selectedBuoyAlert.heightFt + 0.5) }),
               },
               {
                 key: 'periodEnabled' as const,
                 label: 'INTERVAL REACHES',
-                value: `${priorityAlert.periodSec}s`,
-                down: () => setPriorityAlert(current => ({ ...current, periodSec: Math.max(2, current.periodSec - 1), wasTriggered: false })),
-                up: () => setPriorityAlert(current => ({ ...current, periodSec: Math.min(30, current.periodSec + 1), wasTriggered: false })),
+                value: `${selectedBuoyAlert.periodSec}s`,
+                down: () => updateSelectedBuoyAlert({ periodSec: Math.max(2, selectedBuoyAlert.periodSec - 1) }),
+                up: () => updateSelectedBuoyAlert({ periodSec: Math.min(30, selectedBuoyAlert.periodSec + 1) }),
               },
               {
                 key: 'growthEnabled' as const,
                 label: 'GETS BIGGER FOR',
-                value: `${priorityAlert.growthReadings} READINGS`,
-                down: () => setPriorityAlert(current => ({ ...current, growthReadings: Math.max(2, current.growthReadings - 1), wasTriggered: false })),
-                up: () => setPriorityAlert(current => ({ ...current, growthReadings: Math.min(8, current.growthReadings + 1), wasTriggered: false })),
+                value: `${selectedBuoyAlert.growthReadings} READINGS`,
+                down: () => updateSelectedBuoyAlert({ growthReadings: Math.max(2, selectedBuoyAlert.growthReadings - 1) }),
+                up: () => updateSelectedBuoyAlert({ growthReadings: Math.min(8, selectedBuoyAlert.growthReadings + 1) }),
               },
             ].map(condition => (
               <View key={condition.key} style={[styles.alertCondition, { borderColor: theme.accentDim }]}>
                 <TouchableOpacity
                   style={styles.alertConditionLabel}
-                  onPress={() => setPriorityAlert(current => ({ ...current, [condition.key]: !current[condition.key], wasTriggered: false }))}
+                  onPress={() => updateSelectedBuoyAlert({ [condition.key]: !selectedBuoyAlert[condition.key] })}
                 >
-                  <View style={[styles.alertCheck, { borderColor: theme.accent }, priorityAlert[condition.key] && { backgroundColor: theme.accent }]} />
+                  <View style={[styles.alertCheck, { borderColor: theme.accent }, selectedBuoyAlert[condition.key] && { backgroundColor: theme.accent }]} />
                   <Text style={[styles.alertConditionText, { color: theme.accent }]}>{condition.label}</Text>
                 </TouchableOpacity>
                 <View style={styles.alertStepper}>
@@ -1554,6 +1494,30 @@ export default function HomeScreen() {
                 </View>
               </View>
             ))}
+            <Text style={[styles.settingsLabel, { color: theme.accent, marginTop: 24 }]}>NOTIFICATION OPTIONS</Text>
+            <View style={styles.dayOptions}>
+              {([
+                ['soundEnabled', 'SOUND'],
+                ['badgeEnabled', 'BADGE'],
+                ['textEnabled', 'TEXT'],
+              ] as const).map(([key, label]) => (
+                <TouchableOpacity
+                  key={key}
+                  style={[styles.dayOption, { borderColor: theme.accent }, selectedBuoyAlert[key] && { backgroundColor: theme.accent }]}
+                  onPress={() => updateSelectedBuoyAlert({ [key]: !selectedBuoyAlert[key] })}
+                >
+                  <Text style={[styles.dayOptionText, { color: selectedBuoyAlert[key] ? theme.background : theme.accent }]}>{label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TouchableOpacity
+              style={[styles.howToButton, { borderColor: theme.accent, marginTop: 16 }]}
+              onPress={async () => {
+                if (await requestNotificationPermission()) await sendTestBuoyAlert(selectedBuoyAlert);
+              }}
+            >
+              <Text style={[styles.howToButtonText, { color: theme.accent }]}>SEND TEST ALERT</Text>
+            </TouchableOpacity>
             <Text style={[styles.settingsLabel, { color: theme.accent, marginTop: 34 }]}>HISTORICAL DATA RANGE</Text>
             <Text style={[styles.settingsHelp, { color: theme.muted }]}>Choose how many days BUDAT downloads before historical playback.</Text>
             <View style={styles.dayOptions}>
@@ -1578,6 +1542,22 @@ export default function HomeScreen() {
               ))}
             </View>
             <Text style={[styles.settingsSelection, { color: theme.muted }]}>CURRENT: {historicalDays * 24} HOURS</Text>
+            <Text style={[styles.settingsLabel, { color: theme.accent, marginTop: 28 }]}>HISTORICAL TIDE</Text>
+            <Text style={[styles.settingsHelp, { color: theme.muted }]}>Run the tide playhead with historical swell, or keep the tide chart separate on live forecast days.</Text>
+            <View style={styles.dayOptions}>
+              {([
+                ['with-swell', 'WITH SWELL'],
+                ['separate', 'SEPARATE'],
+              ] as const).map(([value, label]) => (
+                <TouchableOpacity
+                  key={value}
+                  style={[styles.dayOption, { borderColor: theme.accent }, historicalTideMode === value && { backgroundColor: theme.accent }]}
+                  onPress={() => setHistoricalTideMode(value)}
+                >
+                  <Text style={[styles.dayOptionText, { color: historicalTideMode === value ? theme.background : theme.accent }]}>{label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
           </ScrollView>
         </SafeAreaView>
       </Modal>
@@ -1613,12 +1593,8 @@ export default function HomeScreen() {
                 body: 'Swipe up on the map to enter historical mode. A date and time picker appears — set the window you want to explore, then close it. Use ◀◀ and ▶▶ to rewind or fast-forward through stored readings. Press ▶ to play, Ⅱ to pause, and ▶ again to resume. Drag the playhead at the bottom of the map to scrub manually through time. Press LIVE or swipe down to return to live data. If you close the picker without changing the date or time, BUDAT skips the reload and goes straight back to live.',
               },
               {
-                title: 'PRIORITY BUOY',
-                body: 'The header always shows your chosen priority buoy: current height, interval, direction, and a 12-hour sparkline of wave height. Change which buoy is displayed in Settings → Priority Buoy.',
-              },
-              {
-                title: 'SWELL ALERTS',
-                body: 'BUDAT can notify you when your priority buoy reaches a target height or interval, or when the swell has been consistently growing. Enable the alert in Settings, check the conditions you care about, and set the thresholds with the +/− buttons. Alerts reset automatically once conditions drop back below the trigger.',
+                title: 'BUOY ALERTS',
+                body: 'Choose any buoy in Settings → Buoy Alerts. Each buoy can have its own height, interval, or growing-swell triggers. You can also choose whether that alert uses sound, an app badge, and descriptive text. Alerts reset after conditions drop below their trigger.',
               },
               {
                 title: 'LOCK SCREEN WIDGETS',

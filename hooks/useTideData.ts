@@ -15,10 +15,10 @@ function formatDate(d: Date): string {
 }
 
 const REFRESH_MS = 5 * 60 * 1000;
-const tideCacheKey = (stationId: string, dayOffset: number) =>
+const tideCacheKey = (stationId: string, dayOffset: number | string) =>
   `@budat/tide_cache/${stationId}/${dayOffset}`;
 
-async function loadCachedTides(stationId: string, dayOffset: number): Promise<TidePrediction[] | null> {
+async function loadCachedTides(stationId: string, dayOffset: number | string): Promise<TidePrediction[] | null> {
   try {
     const raw = await AsyncStorage.getItem(tideCacheKey(stationId, dayOffset));
     if (!raw) return null;
@@ -28,13 +28,13 @@ async function loadCachedTides(stationId: string, dayOffset: number): Promise<Ti
   }
 }
 
-async function saveCachedTides(stationId: string, dayOffset: number, preds: TidePrediction[]): Promise<void> {
+async function saveCachedTides(stationId: string, dayOffset: number | string, preds: TidePrediction[]): Promise<void> {
   try {
     await AsyncStorage.setItem(tideCacheKey(stationId, dayOffset), JSON.stringify(preds));
   } catch {}
 }
 
-export function useTideData(stationId: string, dayOffset = 0) {
+export function useTideData(stationId: string, dayOffset = 0, historicalDate?: { year: number; month: number; day: number } | null) {
   const [predictions, setPredictions] = useState<TidePrediction[]>([]);
   const [loading, setLoading]         = useState(true);
   const [error, setError]             = useState<string | null>(null);
@@ -52,8 +52,10 @@ export function useTideData(stationId: string, dayOffset = 0) {
       setLoading(true);
       setError(null);
       try {
-        const today = new Date();
-        today.setDate(today.getDate() + dayOffset);
+        const today = historicalDate
+          ? new Date(historicalDate.year, historicalDate.month - 1, historicalDate.day)
+          : new Date();
+        if (!historicalDate) today.setDate(today.getDate() + dayOffset);
         const yesterday = new Date(today);
         yesterday.setDate(today.getDate() - 1);
         const tomorrow = new Date(today);
@@ -81,12 +83,12 @@ export function useTideData(stationId: string, dayOffset = 0) {
         if (!cancelled) {
           setPredictions(preds);
           setFromCache(false);
-          await saveCachedTides(stationId, dayOffset, preds);
+          await saveCachedTides(stationId, historicalDate ? `${historicalDate.year}-${historicalDate.month}-${historicalDate.day}` : dayOffset, preds);
         }
       } catch (e: any) {
         if (!cancelled) {
           // Try cached tide data
-          const cached = await loadCachedTides(stationId, dayOffset);
+          const cached = await loadCachedTides(stationId, historicalDate ? `${historicalDate.year}-${historicalDate.month}-${historicalDate.day}` : dayOffset);
           if (cached && cached.length > 0) {
             setPredictions(cached);
             setFromCache(true);
@@ -107,7 +109,7 @@ export function useTideData(stationId: string, dayOffset = 0) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [stationId, dayOffset, fetchTick]);
+  }, [stationId, dayOffset, historicalDate?.year, historicalDate?.month, historicalDate?.day, fetchTick]);
 
   return { predictions, loading, error, fromCache, refetch };
 }
