@@ -34,6 +34,7 @@ import {
 } from '../hooks/usePriorityBuoyAlert';
 import { prefetchHistoricalHours, useHistoricalData } from '../hooks/useHistoricalData';
 import { useTheme } from '../hooks/useTheme';
+import { Theme } from '../constants/colors';
 import { useSelectedStation } from '../hooks/useSelectedStation';
 import { useGPSStation } from '../hooks/useGPSStation';
 import HawaiiMap from '../components/HawaiiMap';
@@ -328,7 +329,7 @@ interface WindTideBarProps {
   nowTideHeight: number | null;
   nowTideLabel: string;
   onStationPress: () => void;
-  theme: ReturnType<typeof useTheme>;
+  theme: Theme;
   dayOffset?: number;
   predictions?: import('../hooks/useTideData').TidePrediction[];
   gpsMode?: boolean;
@@ -452,7 +453,7 @@ interface StationPickerProps {
   onSelect: (id: string) => void;
   onSelectGPS: () => void;
   onClose: () => void;
-  theme: ReturnType<typeof useTheme>;
+  theme: Theme;
 }
 
 function StationPicker({ visible, current, gpsMode, onSelect, onSelectGPS, onClose, theme }: StationPickerProps) {
@@ -596,7 +597,7 @@ const windTideStyles = StyleSheet.create({
 
 interface BuoyGridProps {
   nearshoreData: Record<string, BuoyReading | null>;
-  theme: ReturnType<typeof useTheme>;
+  theme: Theme;
   onBuoyPress: (id: string) => void;
   priorityStationId?: string;
   historicalMode?: boolean;
@@ -868,7 +869,7 @@ const historicalStyles = StyleSheet.create({
 
 
 export default function HomeScreen() {
-  const theme = useTheme();
+  const { theme, mode: themeMode, setMode: setThemeMode } = useTheme();
 
   const handleBuoyPress = useCallback((id: string) => {
     Linking.openURL(`https://www.ndbc.noaa.gov/station_page.php?station=${encodeURIComponent(id)}`)
@@ -1398,6 +1399,24 @@ export default function HomeScreen() {
             >
               <Text style={[styles.howToButtonText, { color: theme.accent }]}>HOW TO USE BUDAT</Text>
             </TouchableOpacity>
+            <Text style={[styles.settingsLabel, { color: theme.accent }]}>APPEARANCE</Text>
+            <View style={styles.dayOptions}>
+              {(['day', 'night', 'auto'] as const).map(option => (
+                <TouchableOpacity
+                  key={option}
+                  style={[
+                    styles.dayOption,
+                    { borderColor: theme.accent },
+                    option === themeMode && { backgroundColor: theme.accent },
+                  ]}
+                  onPress={() => setThemeMode(option)}
+                >
+                  <Text style={[styles.dayOptionText, { color: option === themeMode ? theme.background : theme.accent }]}>
+                    {option.toUpperCase()}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
             <Text style={[styles.settingsLabel, { color: theme.accent }]}>PRIORITY BUOY</Text>
             <Text style={[styles.settingsHelp, { color: theme.muted }]}>This buoy’s wave height and period appear in the header.</Text>
             <View style={styles.priorityOptions}>
