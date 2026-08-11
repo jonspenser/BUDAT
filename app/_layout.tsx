@@ -1,0 +1,18 @@
+import { Stack } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SwellLogProvider } from '../contexts/SwellLogContext';
+import '../tasks/swellAlertTask';
+
+export default function RootLayout() {
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SwellLogProvider>
+        <StatusBar style="light" backgroundColor="#000000" />
+        <Stack screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="index" />
+        </Stack>
+      </SwellLogProvider>
+    </GestureHandlerRootView>
+  );
+}
