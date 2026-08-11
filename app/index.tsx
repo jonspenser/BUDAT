@@ -1557,6 +1557,10 @@ export default function HomeScreen() {
                 body: 'Pinch with two fingers to zoom in on any part of the map. Double-tap to reset back to the full view.',
               },
               {
+                title: 'TIDE CHART',
+                body: 'Swipe left across the tide chart to move forward one day. Swipe right to move back one day.',
+              },
+              {
                 title: 'HISTORICAL PLAYBACK',
                 body: 'Swipe up on the map to enter historical mode. A date and time picker appears — set the window you want to explore, then close it. Use ◀◀ and ▶▶ to rewind or fast-forward through stored readings, and ▶ to play them in sequence. The playhead at the bottom of the map tracks your position. Press LIVE or swipe down to return to live data. If you close the picker without changing the date or time, BUDAT skips the reload and goes straight back to live.',
               },
