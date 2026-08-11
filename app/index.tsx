@@ -1392,6 +1392,12 @@ export default function HomeScreen() {
             </TouchableOpacity>
           </View>
           <ScrollView style={styles.settingsBody} contentContainerStyle={{ paddingBottom: 30 }}>
+            <TouchableOpacity
+              style={[styles.howToButton, { borderColor: theme.accent, marginTop: 0, marginBottom: 30 }]}
+              onPress={() => setHowToVisible(true)}
+            >
+              <Text style={[styles.howToButtonText, { color: theme.accent }]}>HOW TO USE BUDAT</Text>
+            </TouchableOpacity>
             <Text style={[styles.settingsLabel, { color: theme.accent }]}>HISTORICAL DATA RANGE</Text>
             <Text style={[styles.settingsHelp, { color: theme.muted }]}>Choose how many days BUDAT downloads before historical playback.</Text>
             <View style={styles.dayOptions}>
@@ -1505,12 +1511,6 @@ export default function HomeScreen() {
                 </View>
               </View>
             ))}
-            <TouchableOpacity
-              style={[styles.howToButton, { borderColor: theme.accent }]}
-              onPress={() => setHowToVisible(true)}
-            >
-              <Text style={[styles.howToButtonText, { color: theme.accent }]}>HOW TO USE BUDAT</Text>
-            </TouchableOpacity>
           </ScrollView>
         </SafeAreaView>
       </Modal>
