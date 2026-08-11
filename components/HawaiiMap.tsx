@@ -158,7 +158,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, onB
     const sp    = station.labelSpacing ?? 14;
 
     const isBottom = station.labelBelow || (by - offY) > mapH * 0.75;
-    const arrowCY = isBottom ? y + arrowLen / 2 + 7 : y - arrowLen / 2 - 7;
+    const arrowCY = (isBottom ? y + arrowLen / 2 + 7 : y - arrowLen / 2 - 7) + (station.arrowOffsetY ?? 0);
     const arrowTextGap = 8;
     const degStackGap = 5;
     const sideLabelGap = 9;
