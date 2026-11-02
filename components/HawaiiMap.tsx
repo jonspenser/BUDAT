@@ -1,9 +1,11 @@
-import React, { useRef, useState } from 'react';
-import { View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, Pressable } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { G, Polygon, Circle, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { MAP_BOUNDS, NearshoreStation } from '../constants/buoys';
 import { LatLon } from '../utils/swellFront';
+import { snapToCoast } from '../utils/snapToCoast';
+import { HawaiiStation } from '../constants/hawaiiStations';
 import { ISLAND_PATHS, ISLAND_REF_W } from '../constants/islandPaths';
 import { BuoyReading } from '../hooks/useBuoyData';
 import { formatHeight, formatPeriod, formatHawaiiTime, isOffline } from '../constants/formatters';
@@ -14,6 +16,15 @@ const IMG_W = 1500;
 const IMG_H = 2100;
 
 const MAX_ZOOM = 5;
+
+// Tide-pick labels: [dx, dy] from the dot to the label anchor, plus text anchor.
+// Hand-placed so crowded Maui stations fan out into open water.
+const PICK_LABEL: Record<string, [number, number, 'start' | 'middle' | 'end']> = {
+  nawiliwili: [4, 22, 'middle'], waianae: [-14, -16, 'end'], honolulu: [0, 24, 'middle'],
+  lahaina: [-18, -20, 'end'], lanai: [-18, 16, 'end'], kahului: [-8, -36, 'middle'],
+  hana: [14, 4, 'start'], kihei: [6, 30, 'middle'],
+  kawaihae: [14, -6, 'start'], kona: [-14, 6, 'end'], hilo: [14, 5, 'start'],
+};
 
 interface Props {
   width: number;
@@ -33,6 +44,7 @@ interface Props {
   editBuoyId?: string | null;
   buoyLabelOffsets?: Record<string, Partial<Record<MovableBuoyItem, { x: number; y: number }>>>;
   onLabelDrag?: (id: string, offsets: Partial<Record<MovableBuoyItem, { x: number; y: number }>>) => void;
+  tidePick?: { stations: HawaiiStation[]; selectedId: string | null; onSelect: (id: string) => void; onGPS: () => void; onClose: () => void; gpsMode: boolean } | null;
 }
 
 type MovableBuoyItem = 'title' | 'time' | 'swell' | 'degrees' | 'arrows';
@@ -72,7 +84,7 @@ function arrowPoints(cx: number, cy: number, len: number, wid: number, travelDeg
   return pts.map(([px, py]) => `${cx + px * cos - py * sin},${cy + px * sin + py * cos}`).join(' ');
 }
 
-function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swellFront = null, displayOptions = { title: true, time: true, swell: true, degrees: true, arrows: true, dataSource: 'swell' }, onBuoyPress, onBuoyLongPress, onBuoyTripleTap, onSwipeUp, onSwipeDown, isHistorical, historicalLoading, editBuoyId = null, buoyLabelOffsets = {}, onLabelDrag }: Props) {
+function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swellFront = null, displayOptions = { title: true, time: true, swell: true, degrees: true, arrows: true, dataSource: 'swell' }, onBuoyPress, onBuoyLongPress, onBuoyTripleTap, onSwipeUp, onSwipeDown, isHistorical, historicalLoading, editBuoyId = null, buoyLabelOffsets = {}, onLabelDrag, tidePick = null }: Props) {
   const { lonMin, lonMax, latMin, latMax } = MAP_BOUNDS;
 
   // Zoom/pan happens inside the SVG (vector re-render) so everything stays
@@ -116,6 +128,17 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
       ty: Math.min(0, Math.max(height * (1 - zc), y)),
     };
   };
+
+  const picking = !!tidePick;
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  useEffect(() => { if (!picking) setPreviewId(null); }, [picking]);
+  useEffect(() => {
+    if (!picking) { setView({ zoom: 1, tx: 0, ty: 0 }); return; }
+    const z = 1.9;
+    const [cx, cy] = projectBase(-157.35, 20.6);
+    setView(clampView(z, width / 2 - cx * z, height / 2 - cy * z));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picking]);
 
   // Two-finger gesture handles both zoom (scale) and pan (focal-point drag),
   // leaving one-finger swipes free for page changes and taps for buoys.
@@ -398,7 +421,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
               <Path key={i} d={d} fill={theme.accent} fillRule="evenodd" />
             ))}
           </G>
-          {swellFront ? (() => {
+          {swellFront && !tidePick ? (() => {
             const [a, b] = swellFront.ends.map(pt => {
               const [bx, by] = projectBase(pt.lon, pt.lat);
               return [bx * zoom + tx, by * zoom + ty];
@@ -415,9 +438,47 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
             );
           })() : null}
           <G>
-            {nearshoreStations.map(renderStation)}
+            {tidePick ? null : nearshoreStations.map(renderStation)}
           </G>
+          {tidePick && tidePick.stations.map(st => {
+            const [rx, ry] = snapToCoast(st.island, st.lon, st.lat);
+            const bx = offX + (rx / IMG_W) * mapW;
+            const by = offY + (ry / IMG_H) * mapH;
+            const x = bx * zoom + tx;
+            const y = by * zoom + ty;
+            const sel = (!tidePick.gpsMode && st.id === tidePick.selectedId) || st.id === previewId;
+            const [dx, dy, anchor] = PICK_LABEL[st.id] ?? [14, 4, 'start'];
+            const far = previewId === st.id && Math.hypot(dx, dy) > 20;
+            const lx = x + dx + (anchor === 'start' ? 2 : anchor === 'end' ? -2 : 0);
+            const ly = y + dy + 4;
+            const text = { x: lx, y: ly, fontSize: 11, fontFamily: 'Courier', fontWeight: 'bold' as const, textAnchor: anchor };
+            return (
+              <G key={st.id} onPress={() => (previewId === st.id ? tidePick.onSelect(st.id) : setPreviewId(st.id))}>
+                {far ? <Path d={`M ${x} ${y} L ${x + dx * 0.85} ${y + dy * 0.85 - (dy > 0 ? 0 : -3)}`} stroke={theme.accent} strokeWidth={0.9} opacity={0.7} /> : null}
+                <Circle cx={x} cy={y} r={22} fill="transparent" />
+                <Circle cx={x} cy={y} r={sel ? 6 : 4} fill={theme.accent} />
+                {sel ? <Circle cx={x} cy={y} r={2} fill="#fff" /> : null}
+                {previewId === st.id ? <SvgText {...text} fill={theme.background} stroke={theme.background} strokeWidth={4} strokeLinejoin="round">{st.name}</SvgText> : null}
+                {previewId === st.id ? <SvgText {...text} fill={theme.accent}>{st.name}</SvgText> : null}
+              </G>
+            );
+          })}
         </Svg>
+        {tidePick ? (
+          <View style={{ position: 'absolute', top: 6, left: 12, right: 12, flexDirection: 'row', justifyContent: 'space-between' }}>
+            <Pressable onPress={tidePick.onGPS} style={{ borderWidth: 1, borderColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: tidePick.gpsMode ? theme.accentDim : 'transparent' }}>
+              <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>MY LOCATION</Text>
+            </Pressable>
+            <Pressable onPress={tidePick.onClose} style={{ borderWidth: 1, borderColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5 }}>
+              <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>CLOSE</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        {tidePick ? (
+          <Text pointerEvents="none" style={{ position: 'absolute', top: 44, left: 0, right: 0, textAlign: 'center', color: theme.muted, fontFamily: 'Courier', fontSize: 10, letterSpacing: 1 }}>
+            {previewId ? 'TAP AGAIN TO SELECT' : 'TAP A DOT TO SEE ITS NAME'}
+          </Text>
+        ) : null}
       </View>
     </GestureDetector>
   );

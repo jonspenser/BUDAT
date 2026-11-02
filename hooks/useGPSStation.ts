@@ -17,7 +17,6 @@ function haversineMiles(lat1: number, lon1: number, lat2: number, lon2: number):
 // Approximate lat/lon for each HAWAII_STATION (used for nearest-station lookup)
 const STATION_COORDS: Record<string, { lat: number; lon: number }> = {
   kahului:    { lat: 20.895, lon: -156.475 },
-  hookipa:    { lat: 20.934, lon: -156.358 },
   hana:       { lat: 20.758, lon: -155.990 },
   lahaina:    { lat: 20.874, lon: -156.681 },
   kihei:      { lat: 20.745, lon: -156.448 },
@@ -36,10 +35,12 @@ export function useGPSStation(enabled: boolean) {
   const [station, setStation] = useState<HawaiiStation | null>(null);
   const [status, setStatus] = useState<GPSStatus>('idle');
   const [distanceMiles, setDistanceMiles] = useState<number | null>(null);
+  const [coords, setCoords] = useState<{ lat: number; lon: number } | null>(null);
 
   useEffect(() => {
     if (!enabled) {
       setStation(null);
+      setCoords(null);
       setStatus('idle');
       return;
     }
@@ -68,6 +69,7 @@ export function useGPSStation(enabled: boolean) {
         }
 
         setStation(nearest);
+        setCoords({ lat: latitude, lon: longitude });
         setDistanceMiles(minDist);
         setStatus('resolved');
       } catch {
@@ -79,5 +81,5 @@ export function useGPSStation(enabled: boolean) {
     return () => { cancelled = true; };
   }, [enabled]);
 
-  return { station, status, distanceMiles };
+  return { station, status, distanceMiles, coords };
 }

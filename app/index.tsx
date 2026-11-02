@@ -41,6 +41,7 @@ import { useTheme } from '../hooks/useTheme';
 import { Theme } from '../constants/colors';
 import { useSelectedStation } from '../hooks/useSelectedStation';
 import { useGPSStation } from '../hooks/useGPSStation';
+import { blendAt, predictHiLo, hawaiiToday } from '../utils/preciseTide';
 import HawaiiMap, { BuoyDisplayOptions } from '../components/HawaiiMap';
 import { computeSwellFront } from '../utils/swellFront';
 import HistoricalDateEntry, { HistoricalDate } from '../components/HistoricalDateEntry';
@@ -54,6 +55,7 @@ const WIND_INFO_H = 180;
 const WIND_ARROW = 40;
 const MAP_DISPLAY_KEY = '@budat/map_display/v1';
 const SWELL_TRACKING_KEY = '@budat/swell_tracking/v1';
+const PRECISE_TIDE_KEY = '@budat/precise_tide/v1';
 const DEFAULT_MAP_DISPLAY: BuoyDisplayOptions = { title: true, time: true, swell: true, degrees: true, arrows: true, dataSource: 'swell' };
 
 function arrowPoints(cx: number, cy: number, size: number, travelDeg: number): string {
@@ -952,6 +954,7 @@ interface BuoyGridProps {
   editBuoyId?: string | null;
   buoyLabelOffsets?: Record<string, Partial<Record<'title' | 'time' | 'swell' | 'degrees' | 'arrows', { x: number; y: number }>>>;
   onLabelDrag?: (id: string, offsets: Partial<Record<'title' | 'time' | 'swell' | 'degrees' | 'arrows', { x: number; y: number }>>) => void;
+  tidePick?: React.ComponentProps<typeof HawaiiMap>['tidePick'];
 }
 
 const BuoyGrid = React.memo(function BuoyGrid({
@@ -986,6 +989,7 @@ const BuoyGrid = React.memo(function BuoyGrid({
   editBuoyId,
   buoyLabelOffsets,
   onLabelDrag,
+  tidePick,
 }: BuoyGridProps) {
   const [mapH, setMapH] = useState(300);
   const guardedSwipeUp = useCallback(() => { if (!graphBuoyIds[0]) onSwipeUp?.(); }, [onSwipeUp, graphBuoyIds]);
@@ -1079,6 +1083,7 @@ const BuoyGrid = React.memo(function BuoyGrid({
           editBuoyId={editBuoyId}
           buoyLabelOffsets={buoyLabelOffsets}
           onLabelDrag={onLabelDrag}
+          tidePick={tidePick}
         />
         {controlsOpen && (
           <View style={historicalStyles.watermarkWrap} pointerEvents="none">
@@ -1467,8 +1472,20 @@ export default function HomeScreen() {
   // ── Station selection ──
   const { station: selectedStation, selectStation } = useSelectedStation();
   const [stationPickerVisible, setStationPickerVisible] = useState(false);
+  const [tidePickMode, setTidePickMode] = useState(false);
   const [gpsMode, setGPSMode] = useState(true);
-  const { station: gpsStation, status: gpsStatus } = useGPSStation(gpsMode);
+  const { station: gpsStation, status: gpsStatus, coords: gpsCoords } = useGPSStation(gpsMode);
+  const [preciseTide, setPreciseTide] = useState(false);
+  const [preciseTideLoaded, setPreciseTideLoaded] = useState(false);
+  useEffect(() => {
+    AsyncStorage.getItem(PRECISE_TIDE_KEY)
+      .then(raw => raw && setPreciseTide(raw === '1'))
+      .catch(() => {})
+      .finally(() => setPreciseTideLoaded(true));
+  }, []);
+  useEffect(() => {
+    if (preciseTideLoaded) AsyncStorage.setItem(PRECISE_TIDE_KEY, preciseTide ? '1' : '0').catch(() => {});
+  }, [preciseTide, preciseTideLoaded]);
   const activeStation = gpsMode && gpsStation ? gpsStation : selectedStation;
   useEffect(() => {
     if (gpsStatus === 'denied' || gpsStatus === 'error') setGPSMode(false);
@@ -1497,7 +1514,25 @@ export default function HomeScreen() {
   // ── Tide data ──
   const [tideOffset, setTideOffset] = useState(0);
   const historicalTideDate = historicalMode && historicalTideMode === 'with-swell' ? historicalQueryDate : null;
-  const { predictions, loading: tidesLoading, refetch: refetchTides } = useTideData(activeStation.tideStationId, tideOffset, historicalTideDate);
+  const { predictions: noaaPredictions, loading: noaaLoading, refetch: refetchTides } = useTideData(activeStation.tideStationId, tideOffset, historicalTideDate);
+
+  // Precise mode: harmonic constants blended from the nearest stations to the
+  // phone's GPS fix, instead of one station's published predictions.
+  const preciseBlend = useMemo(
+    () => (preciseTide && gpsMode && gpsCoords ? blendAt(gpsCoords.lat, gpsCoords.lon) : null),
+    [preciseTide, gpsMode, gpsCoords],
+  );
+  const precisePredictions = useMemo(() => {
+    if (!preciseBlend) return null;
+    let target = historicalTideDate ?? hawaiiToday();
+    if (!historicalTideDate && tideOffset) {
+      const d = new Date(Date.UTC(target.year, target.month - 1, target.day + tideOffset));
+      target = { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+    }
+    return predictHiLo(preciseBlend, target);
+  }, [preciseBlend, tideOffset, historicalTideDate]);
+  const predictions = precisePredictions ?? noaaPredictions;
+  const tidesLoading = precisePredictions ? false : noaaLoading;
 
   const { nowTideHeight, nowTideLabel, nowTideState } = useMemo(() => {
     if (predictions.length < 2) return { nowTideHeight: null as number | null, nowTideLabel: '', nowTideState: '' };
@@ -1727,6 +1762,19 @@ export default function HomeScreen() {
         editBuoyId={editBuoyId}
         buoyLabelOffsets={buoyLabelOffsets}
         onLabelDrag={handleLabelDrag}
+        tidePick={tidePickMode ? {
+          stations: HAWAII_STATIONS,
+          selectedId: selectedStation.id,
+          gpsMode,
+          onSelect: id => {
+            setGPSMode(false);
+            const st = HAWAII_STATIONS.find(x => x.id === id);
+            if (st) selectStation(st);
+            setTidePickMode(false);
+          },
+          onGPS: () => { setGPSMode(true); setTidePickMode(false); },
+          onClose: () => setTidePickMode(false),
+        } : null}
       />
       <View
         style={{
@@ -1755,10 +1803,10 @@ export default function HomeScreen() {
         <View style={{ height: WIND_INFO_H, justifyContent: 'center', alignItems: 'center', paddingBottom: 30, paddingTop: 80 }}>
           <WindTideBar
             windData={windData}
-            tideStation={gpsMode && gpsStatus === 'requesting' ? 'LOCATING…' : activeStation.name}
+            tideStation={gpsMode && gpsStatus === 'requesting' ? 'LOCATING…' : precisePredictions ? 'MY SPOT' : activeStation.name}
             nowTideHeight={nowTideHeight}
             nowTideLabel={nowTideLabel}
-            onStationPress={() => setStationPickerVisible(true)}
+            onStationPress={() => setTidePickMode(v => !v)}
             theme={theme}
             dayOffset={tideOffset}
             predictions={predictions}
@@ -1894,6 +1942,30 @@ export default function HomeScreen() {
               <Text style={[styles.settingsHelp, { color: theme.muted, marginHorizontal: 14, marginTop: 10 }]}>Draws a line where the front of the current NW swell is, estimated from the NW buoy.</Text>
               <View style={styles.switchRow}>
                 <FlipSwitch value={swellTracking} onToggle={() => setSwellTracking(v => !v)} label="FRONT" theme={theme} />
+              </View>
+            </View>
+
+            {/* ── PRECISE TIDE ── */}
+            <View style={[styles.consolePanel, { borderColor: theme.accentDim }]}>
+              <View style={[styles.consolePanelHead, { borderBottomColor: theme.accentDim }]}>
+                <View style={[styles.consoleScrewLeft, { backgroundColor: theme.accentDim }]} />
+                <Text style={[styles.consolePanelLabel, { color: theme.muted }]}>PRECISE TIDE</Text>
+                <View style={[styles.consoleScrewRight, { backgroundColor: theme.accentDim }]} />
+              </View>
+              <Text style={[styles.settingsHelp, { color: theme.muted, marginHorizontal: 14, marginTop: 10 }]}>
+                Estimates the tide at your exact GPS spot by blending the harmonic tide constants of the nearest stations. Needs MY LOCATION on. It is an estimate, not an official prediction.
+              </Text>
+              {preciseTide && preciseBlend ? (
+                <Text style={[styles.settingsHelp, { color: theme.accent, marginHorizontal: 14, marginTop: 6 }]}>
+                  {'BLENDING: ' + preciseBlend.sources.map(src => `${src.name} ${Math.round(src.share * 100)}% (${Math.round(src.km * 0.621)}mi)`).join(' · ')}
+                </Text>
+              ) : preciseTide ? (
+                <Text style={[styles.settingsHelp, { color: theme.muted, marginHorizontal: 14, marginTop: 6 }]}>
+                  {gpsMode ? 'Waiting for GPS, or you are too far from a Hawaii tide station.' : 'Turn on MY LOCATION to use this.'}
+                </Text>
+              ) : null}
+              <View style={styles.switchRow}>
+                <FlipSwitch value={preciseTide} onToggle={() => setPreciseTide(v => !v)} label="PRECISE" theme={theme} />
               </View>
             </View>
 
