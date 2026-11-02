@@ -17,6 +17,7 @@ export interface BuoyAlertConfig {
   soundEnabled: boolean;
   badgeEnabled: boolean;
   textEnabled: boolean;
+  graph12hVisible: boolean;
   wasTriggered?: boolean;
 }
 
@@ -27,6 +28,7 @@ export function defaultBuoyAlert(stationId: string): BuoyAlertConfig {
     periodEnabled: false, periodSec: 15,
     growthEnabled: false, growthReadings: 3,
     soundEnabled: true, badgeEnabled: true, textEnabled: true,
+    graph12hVisible: false,
   };
 }
 
@@ -39,7 +41,14 @@ export async function loadBuoyAlerts(): Promise<BuoyAlertConfig[]> {
     if (!legacy) return [];
     const old = JSON.parse(legacy);
     return [{ ...defaultBuoyAlert(old.stationId ?? '51205'), ...old }];
-  } catch { return []; }
+  } catch (error) {
+    console.error('[buoy-alert] Failed to load stored alert configuration', {
+      storageKey: BUOY_ALERTS_KEY,
+      legacyStorageKey: '@budat/priority_buoy_alert/v1',
+      error,
+    });
+    return [];
+  }
 }
 
 export async function saveBuoyAlerts(alerts: BuoyAlertConfig[]): Promise<void> {

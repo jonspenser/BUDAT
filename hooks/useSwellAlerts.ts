@@ -94,7 +94,14 @@ export async function checkAndNotify(records: SwellRecord[]): Promise<void> {
       }
     }
 
-    if (!matchedFp) continue;
+    if (!matchedFp) {
+      console.warn('[swell-alert] No offshore fingerprint candidates matched', {
+        recordId: rec.id,
+        stationId: rec.stationId,
+        candidateStationIds: rec.offshoreFingerprint.map(fp => fp.stationId),
+      });
+      continue;
+    }
 
     const etaH = Math.abs(matchedFp.offsetHours);
     const etaStr = etaH < 1 ? `${Math.round(etaH * 60)}min` : `~${etaH.toFixed(0)}h`;
@@ -120,7 +127,15 @@ export async function checkAndNotify(records: SwellRecord[]): Promise<void> {
     const isoNow = new Date().toISOString();
     const updated = all.map(r => firedIds.includes(r.id) ? { ...r, lastAlertFiredAt: isoNow } : r);
     await AsyncStorage.setItem('@budat/swell_log', JSON.stringify(updated));
-  } catch {}
+  } catch (error) {
+    console.error('[swell-alert] Failed to persist lastAlertFiredAt', {
+      firedRecordIds: firedIds,
+      firedStationIds: records
+        .filter(record => firedIds.includes(record.id))
+        .map(record => record.stationId),
+      error,
+    });
+  }
 }
 
 export function useNotificationPermission(): { granted: boolean } {

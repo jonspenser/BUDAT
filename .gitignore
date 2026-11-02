@@ -35,3 +35,7 @@ ios/.xcode.env.local
 
 # Claude Code
 .claude/worktrees/
+.vercel
+
+# local env (alert server key)
+.env
