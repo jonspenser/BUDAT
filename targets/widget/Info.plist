@@ -8,7 +8,7 @@
       <string>com.apple.widgetkit-extension</string>
     </dict>
     <key>CFBundleVersion</key>
-    <string>101</string>
+    <string>103</string>
     <key>CFBundleShortVersionString</key>
     <string>1.0.0</string>
   </dict>

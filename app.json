@@ -32,7 +32,7 @@
         "NSUserNotificationUsageDescription": "Receive configurable height, interval, and growing-swell alerts from selected buoys.",
         "NSLocationWhenInUseUsageDescription": "BUDAT uses your location to find the nearest tide station."
       },
-      "buildNumber": "101"
+      "buildNumber": "103"
     },
     "android": {
       "adaptiveIcon": {
