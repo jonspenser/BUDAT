@@ -58,8 +58,9 @@ export function useTideData(stationId: string, dayOffset = 0, historicalDate?: {
         if (!historicalDate) today.setDate(today.getDate() + dayOffset);
         const yesterday = new Date(today);
         yesterday.setDate(today.getDate() - 1);
+        // Two days ahead of the target day so the chart can show a 48h window.
         const tomorrow = new Date(today);
-        tomorrow.setDate(today.getDate() + 1);
+        tomorrow.setDate(today.getDate() + 2);
 
         const url =
           `https://api.tidesandcurrents.noaa.gov/api/prod/datagetter` +

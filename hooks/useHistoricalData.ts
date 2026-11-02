@@ -8,6 +8,9 @@ import { HistoricalDate } from '../components/HistoricalDateEntry';
 // minute column ~2007), so headers are read from the file itself rather than
 // assumed — same defensive approach as useBuoyData's realtime parser.
 const HISTORICAL_BASE = 'https://www.ndbc.noaa.gov/data/historical/stdmet/';
+const CURRENT_YEAR_BASE = 'https://www.ndbc.noaa.gov/data/stdmet/';
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const MONTH_CODES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c'] as const;
 
 interface FieldSpec {
   missing: number;
@@ -255,6 +258,8 @@ export function readingClosestToHour(text: string, stationId: string, date: Hist
 // and per-date summaries derived from them — revisiting any date is instant.
 const yearTextCache: Record<string, string | null> = {};
 const yearTextPromiseCache: Record<string, Promise<string | null>> = {};
+const monthTextCache: Record<string, string | null> = {};
+const monthTextPromiseCache: Record<string, Promise<string | null>> = {};
 const summaryCache: Record<string, BuoyReading | null> = {};
 const yearKey = (stationId: string, year: number) => `${stationId}_${year}`;
 const dateKey = (stationId: string, d: HistoricalDate) =>
@@ -281,10 +286,48 @@ async function fetchStationYearText(stationId: string, year: number): Promise<st
   return yearTextPromiseCache[key];
 }
 
+async function fetchStationMonthText(stationId: string, year: number, month: number): Promise<string | null> {
+  const key = `${stationId}_${year}_${month}`;
+  if (key in monthTextCache) return monthTextCache[key];
+  if (key in monthTextPromiseCache) return monthTextPromiseCache[key];
+  monthTextPromiseCache[key] = (async () => {
+    try {
+      const monthName = MONTH_NAMES[month - 1];
+      const monthCode = MONTH_CODES[month - 1];
+      if (!monthName || !monthCode) return null;
+      // Completed current-year months are compressed and include the month in
+      // the filename. The active month is also exposed as a rolling text file.
+      const urls = [
+        `${CURRENT_YEAR_BASE}${monthName}/${stationId}${monthCode}${year}.txt.gz`,
+        `${CURRENT_YEAR_BASE}${monthName}/${stationId}.txt`,
+      ];
+      for (const url of urls) {
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        const text = url.endsWith('.gz')
+          ? pako.ungzip(new Uint8Array(await res.arrayBuffer()), { to: 'string' })
+          : await res.text();
+        monthTextCache[key] = text;
+        return text;
+      }
+      monthTextCache[key] = null;
+      return null;
+    } catch {
+      monthTextCache[key] = null;
+      return null;
+    } finally {
+      delete monthTextPromiseCache[key];
+    }
+  })();
+  return monthTextPromiseCache[key];
+}
+
 async function fetchStationDate(stationId: string, date: HistoricalDate): Promise<BuoyReading | null> {
   const key = dateKey(stationId, date);
   if (key in summaryCache) return summaryCache[key];
-  const text = await fetchStationYearText(stationId, date.year);
+  const text = date.year === new Date().getFullYear()
+    ? await fetchStationMonthText(stationId, date.year, date.month)
+    : await fetchStationYearText(stationId, date.year);
   const summary = text
     ? (date.hour != null
         ? readingClosestToHour(text, stationId, date, date.hour)
@@ -312,7 +355,12 @@ export async function prefetchHistoricalHours(
   let completed = 0;
   onProgress?.(0, requests.length);
   await Promise.all(requests.map(async ({ id, year }) => {
-    await fetchStationYearText(id, year);
+    if (year === new Date().getFullYear()) {
+      const months = [...new Set(dates.filter(date => date.year === year).map(date => date.month))];
+      await Promise.all(months.map(month => fetchStationMonthText(id, year, month)));
+    } else {
+      await fetchStationYearText(id, year);
+    }
     completed += 1;
     onProgress?.(completed, requests.length);
   }));

@@ -17,6 +17,8 @@ function haversineMiles(lat1: number, lon1: number, lat2: number, lon2: number):
 // Approximate lat/lon for each HAWAII_STATION (used for nearest-station lookup)
 const STATION_COORDS: Record<string, { lat: number; lon: number }> = {
   kahului:    { lat: 20.895, lon: -156.475 },
+  hookipa:    { lat: 20.934, lon: -156.358 },
+  hana:       { lat: 20.758, lon: -155.990 },
   lahaina:    { lat: 20.874, lon: -156.681 },
   kihei:      { lat: 20.745, lon: -156.448 },
   honolulu:   { lat: 21.307, lon: -157.867 },

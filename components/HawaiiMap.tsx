@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { G, Polygon, Circle, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { MAP_BOUNDS, NearshoreStation } from '../constants/buoys';
+import { LatLon } from '../utils/swellFront';
 import { ISLAND_PATHS, ISLAND_REF_W } from '../constants/islandPaths';
 import { BuoyReading } from '../hooks/useBuoyData';
 import { formatHeight, formatPeriod, formatHawaiiTime, isOffline } from '../constants/formatters';
@@ -20,11 +21,29 @@ interface Props {
   nearshoreStations: NearshoreStation[];
   nearshoreData: Record<string, BuoyReading | null>;
   theme: Theme;
+  displayOptions?: BuoyDisplayOptions;
+  swellFront?: { ends: [LatLon, LatLon] } | null;
   onBuoyPress?: (id: string) => void;
+  onBuoyLongPress?: (id: string) => void;
+  onBuoyTripleTap?: (id: string) => void;
   onSwipeUp?: () => void;
   onSwipeDown?: () => void;
   isHistorical?: boolean;
   historicalLoading?: boolean;
+  editBuoyId?: string | null;
+  buoyLabelOffsets?: Record<string, Partial<Record<MovableBuoyItem, { x: number; y: number }>>>;
+  onLabelDrag?: (id: string, offsets: Partial<Record<MovableBuoyItem, { x: number; y: number }>>) => void;
+}
+
+type MovableBuoyItem = 'title' | 'time' | 'swell' | 'degrees' | 'arrows';
+
+export interface BuoyDisplayOptions {
+  title: boolean;
+  time: boolean;
+  swell: boolean;
+  degrees: boolean;
+  arrows: boolean;
+  dataSource: 'swell' | 'significant';
 }
 
 interface ViewTransform {
@@ -53,7 +72,7 @@ function arrowPoints(cx: number, cy: number, len: number, wid: number, travelDeg
   return pts.map(([px, py]) => `${cx + px * cos - py * sin},${cy + px * sin + py * cos}`).join(' ');
 }
 
-function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, onBuoyPress, onSwipeUp, onSwipeDown, isHistorical, historicalLoading }: Props) {
+function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swellFront = null, displayOptions = { title: true, time: true, swell: true, degrees: true, arrows: true, dataSource: 'swell' }, onBuoyPress, onBuoyLongPress, onBuoyTripleTap, onSwipeUp, onSwipeDown, isHistorical, historicalLoading, editBuoyId = null, buoyLabelOffsets = {}, onLabelDrag }: Props) {
   const { lonMin, lonMax, latMin, latMax } = MAP_BOUNDS;
 
   // Zoom/pan happens inside the SVG (vector re-render) so everything stays
@@ -64,6 +83,9 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, onB
   const gestureStart = useRef({ zoom: 1, tx: 0, ty: 0, fx: 0, fy: 0 });
   const closeSwipeStartY = useRef<number | null>(null);
   const closeSwipeTriggered = useRef(false);
+  const longPressedBuoyId = useRef<string | null>(null);
+  const dragStartOffset = useRef<Partial<Record<MovableBuoyItem, { x: number; y: number }>>>({});
+  const tapState = useRef<{ id: string | null; count: number; timer: ReturnType<typeof setTimeout> | null }>({ id: null, count: 0, timer: null });
 
   const pad = 4;
   const w = width - pad * 2;
@@ -116,17 +138,76 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, onB
   const doubleTap = Gesture.Tap()
     .runOnJS(true)
     .numberOfTaps(2)
-    .onEnd(() => setView({ zoom: 1, tx: 0, ty: 0 }));
+    .onEnd(e => {
+      const islands = [
+        [-159.50, 22.05], // Kauai
+        [-157.96, 21.48], // Oahu
+        [-157.02, 21.14], // Molokai
+        [-156.93, 20.83], // Lanai
+        [-156.33, 20.80], // Maui
+        [-155.50, 19.60], // Hawaii
+      ] as const;
+      const nearest = islands
+        .map(([lon, lat]) => {
+          const [bx, by] = projectBase(lon, lat);
+          const sx = bx * viewRef.current.zoom + viewRef.current.tx;
+          const sy = by * viewRef.current.zoom + viewRef.current.ty;
+          return { bx, by, distance: Math.hypot(e.x - sx, e.y - sy) };
+        })
+        .sort((a, b) => a.distance - b.distance)[0];
+      if (!nearest || nearest.distance > 62) {
+        setView({ zoom: 1, tx: 0, ty: 0 });
+        return;
+      }
+      const z = Math.min(MAX_ZOOM, Math.max(2.5, viewRef.current.zoom * 1.5));
+      setView(clampView(z, width / 2 - nearest.bx * z, height / 2 - nearest.by * z));
+    });
+
+  const mapPan = Gesture.Pan()
+    .runOnJS(true)
+    .minPointers(1)
+    .maxPointers(1)
+    .enabled(zoom > 1)
+    .onStart(() => {
+      const v = viewRef.current;
+      gestureStart.current = { ...gestureStart.current, tx: v.tx, ty: v.ty };
+    })
+    .onUpdate(e => {
+      if (viewRef.current.zoom <= 1) return;
+      const s = gestureStart.current;
+      setView(clampView(viewRef.current.zoom, s.tx + e.translationX, s.ty + e.translationY));
+    });
+
+  const labelDrag = Gesture.Pan()
+    .runOnJS(true)
+    .minPointers(1)
+    .maxPointers(1)
+    .enabled(!!editBuoyId && zoom <= 1)
+    .onStart(() => {
+      if (!editBuoyId) return;
+      dragStartOffset.current = { ...(buoyLabelOffsets[editBuoyId] ?? {}) };
+    })
+    .onUpdate(e => {
+      if (!editBuoyId) return;
+      const next = { ...dragStartOffset.current };
+      (['title', 'time', 'swell', 'degrees', 'arrows'] as MovableBuoyItem[]).forEach(key => {
+        if (!displayOptions[key]) return;
+        const start = dragStartOffset.current[key] ?? { x: 0, y: 0 };
+        next[key] = { x: start.x + e.translationX, y: start.y + e.translationY };
+      });
+      onLabelDrag?.(editBuoyId, next);
+    });
 
   const verticalSwipe = Gesture.Pan()
     .runOnJS(true)
+    .enabled(zoom === 1 && !editBuoyId)
     .activeOffsetY([-25, 25])
     .onEnd(e => {
       if (e.translationY < 0) onSwipeUp?.();
       else onSwipeDown?.();
     });
 
-  const gesture = Gesture.Race(pinch, doubleTap, verticalSwipe);
+  const gesture = Gesture.Race(pinch, doubleTap, mapPan, labelDrag, verticalSwipe);
 
   const renderStation = (station: (typeof nearshoreStations)[number]) => {
     const [bx, by] = projectBase(station.lon, station.lat);
@@ -134,65 +215,71 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, onB
     const y = by * zoom + ty + (station.dotOffsetY ?? 0);
     const d = nearshoreData[station.id];
     const offline = isHistorical ? !d : isOffline(d?.timestamp);
+    const sourceHeight = displayOptions.dataSource === 'significant' ? d?.WVHT : (d?.SwH ?? d?.WVHT);
+    const sourcePeriod = displayOptions.dataSource === 'significant' ? d?.DPD : (d?.SwP ?? d?.DPD);
+    const sourceDirection = displayOptions.dataSource === 'significant' ? d?.MWD : (d?.SwD ?? d?.MWD);
     const hStr = offline
       ? (isHistorical ? (historicalLoading ? '···' : 'NO DATA') : 'OFFLINE')
-      : formatHeight(d!.SwH ?? d!.WVHT);
-    const pStr = offline ? '' : formatPeriod(d!.SwP ?? d!.DPD);
+      : formatHeight(sourceHeight ?? null);
+    const pStr = offline ? '' : formatPeriod(sourcePeriod ?? null);
     const ts   = offline || isHistorical ? '' : formatHawaiiTime(d!.timestamp);
-    const dir = offline ? null : (d?.SwD ?? d?.MWD ?? null);
+    const dir = offline ? null : (sourceDirection ?? null);
     const travelDeg = dir !== null ? (dir + 180) % 360 : null;
     const dirLabel = dir !== null ? `${Math.round(dir)}°` : '';
 
-    const swH = d?.SwH ?? d?.WVHT ?? null;
-    const swP = d?.SwP ?? d?.DPD ?? null;
+    const swH = sourceHeight ?? null;
+    const swP = sourcePeriod ?? null;
     const swellFeet = swH !== null ? swH * 3.28084 : null;
     // Scale arrow length through 25 ft while preserving the map-safe 48 pt ceiling.
-    const arrowLen = swellFeet !== null ? Math.max(3, Math.min(48, swellFeet * (48 / 25))) : 8;
-    const arrowWid = swP !== null ? Math.max(3, Math.min(18, swP * 0.65)) : 6;
+    // Cap at zoom=2 so labels don't grow faster than the inter-buoy spacing.
+    const zs2     = Math.min(zoom, 2);
+    const arrowLen = (swellFeet !== null ? Math.max(3, Math.min(48, swellFeet * (48 / 25))) : 8) * zs2;
+    const arrowWid = (swP !== null ? Math.max(3, Math.min(18, swP * 0.65)) : 6) * zs2;
 
-    const fName = 11;
-    const fData = 10;
-    const fTs   = 9;
-    const fDeg  = 9.5;
-    const sp    = station.labelSpacing ?? 14;
+    const zs    = Math.min(zoom, 2);
+    const fName = 11 * zs;
+    const fData = 10 * zs;
+    const fTs   = 9 * zs;
+    const fDeg  = 9.5 * zs;
+    const sp    = (station.labelSpacing ?? 14) * zs;
 
     const isBottom = station.labelBelow || (by - offY) > mapH * 0.75;
-    const arrowCY = (isBottom ? y + arrowLen / 2 + 7 : y - arrowLen / 2 - 7) + (station.arrowOffsetY ?? 0);
-    const arrowTextGap = 8;
-    const degStackGap = 5;
-    const sideLabelGap = 9;
-    const textLift = (!station.labelSide && isBottom) ? (station.labelOffsetY ?? 0) : 0;
+    const arrowCY = (isBottom ? y + arrowLen / 2 + 7 * zs : y - arrowLen / 2 - 7 * zs) + (station.arrowOffsetY ?? 0) * zs;
+    const arrowTextGap = 8 * zs;
+    const degStackGap = 5 * zs;
+    const sideLabelGap = 9 * zs;
+    const textLift = (!station.labelSide && isBottom) ? (station.labelOffsetY ?? 0) * zs : 0;
     const degY = (isBottom
       ? arrowCY + arrowLen / 2 + arrowTextGap + fDeg + textLift
-      : arrowCY - arrowLen / 2 - arrowTextGap) + (station.degOffsetY ?? 0);
+      : arrowCY - arrowLen / 2 - arrowTextGap) + (station.degOffsetY ?? 0) * zs;
 
     let nameY: number, dataY: number, tsY: number, labelX: number, labelAnchor: 'start' | 'middle' | 'end';
     if (station.labelSide === 'left') {
-      const ly = station.labelOffsetY ?? 0;
+      const ly = (station.labelOffsetY ?? 0) * zs;
       nameY = arrowCY - sp + ly; dataY = arrowCY + ly;
       tsY = station.timeBottom ? degY + sp : arrowCY + sp + ly;
-      labelX = x + (station.arrowOffsetX ?? 0) - sideLabelGap + (station.labelOffsetX ?? 0);
+      labelX = x + (station.arrowOffsetX ?? 0) * zs - sideLabelGap + (station.labelOffsetX ?? 0) * zs;
       labelAnchor = 'end';
     } else if (station.labelSide === 'right') {
-      const ly = station.labelOffsetY ?? 0;
+      const ly = (station.labelOffsetY ?? 0) * zs;
       if (station.timeTop) {
         tsY = arrowCY - sp + ly; nameY = arrowCY + ly; dataY = arrowCY + sp + ly;
       } else {
         nameY = arrowCY - sp + ly; dataY = arrowCY + ly; tsY = arrowCY + sp + ly;
       }
-      labelX = x + (station.arrowOffsetX ?? 0) + sideLabelGap + (station.labelOffsetX ?? 0);
-      labelAnchor = 'start';
+      labelX = x + (station.arrowOffsetX ?? 0) * zs + sideLabelGap + (station.labelOffsetX ?? 0) * zs;
+      labelAnchor = station.centerLabels ? 'middle' : 'start';
     } else if (isBottom) {
       nameY = degY + sp; dataY = nameY + sp; tsY = dataY + sp;
-      labelX = x + (station.labelOffsetX ?? 0);
+      labelX = x + (station.labelOffsetX ?? 0) * zs;
       labelAnchor = 'middle';
     } else if (station.timeTop) {
       dataY = degY - sp; nameY = dataY - sp; tsY = nameY - sp;
-      labelX = x + (station.labelOffsetX ?? 0);
+      labelX = x + (station.labelOffsetX ?? 0) * zs;
       labelAnchor = 'middle';
     } else {
       tsY = degY - fDeg - degStackGap; dataY = tsY - sp; nameY = dataY - sp;
-      labelX = x + (station.labelOffsetX ?? 0);
+      labelX = x + (station.labelOffsetX ?? 0) * zs;
       labelAnchor = 'middle';
     }
 
@@ -204,27 +291,75 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, onB
     const hitX = Math.min(labelMinX, x - 12);
     const hitW = Math.max(labelMinX + labelW, x + 12) - hitX;
 
+    const itemOffset = (key: MovableBuoyItem) => buoyLabelOffsets[station.id]?.[key] ?? { x: 0, y: 0 };
+    const isEditing = editBuoyId === station.id;
+
     return (
-      <G key={station.id} onPress={() => onBuoyPress?.(station.id)}>
+      <G
+        key={station.id}
+        onPress={() => {
+          if (longPressedBuoyId.current === station.id) {
+            longPressedBuoyId.current = null;
+            return;
+          }
+          const taps = tapState.current;
+          if (taps.timer && taps.id !== station.id) clearTimeout(taps.timer);
+          taps.id = station.id;
+          taps.count += 1;
+          if (taps.timer) clearTimeout(taps.timer);
+          if (taps.count >= 3) {
+            taps.count = 0; taps.id = null; taps.timer = null;
+            onBuoyTripleTap?.(station.id);
+          } else {
+            taps.timer = setTimeout(() => {
+              if (tapState.current.count === 1) onBuoyPress?.(station.id);
+              tapState.current = { id: null, count: 0, timer: null };
+            }, 330);
+          }
+        }}
+        onLongPress={() => {
+          longPressedBuoyId.current = station.id;
+          onBuoyLongPress?.(station.id);
+        }}
+        delayLongPress={450}
+      >
         <Rect x={hitX} y={minY} width={hitW} height={maxY - minY} fill="transparent" />
-        {dirLabel ? (
-          <SvgText x={(station.labelSide ? labelX : x + (station.arrowOffsetX ?? 0)) + (station.degOffsetX ?? 0)} y={degY} fontSize={fDeg} fontFamily="Courier" fill={theme.accent} textAnchor={station.labelSide ? labelAnchor : 'middle'}>
-            {dirLabel}
-          </SvgText>
-        ) : null}
-        {travelDeg !== null && (
-          <Polygon points={arrowPoints(x + (station.arrowOffsetX ?? 0), arrowCY, arrowLen, arrowWid, travelDeg)} fill={theme.accent} />
-        )}
-        <Circle cx={x} cy={y} r={2.55} fill={theme.accent} />
-        <SvgText x={labelX} y={nameY} fontSize={fName} fontFamily="Courier" fontWeight="bold" fill={theme.accent} textAnchor={labelAnchor}>
-          {station.name}
-        </SvgText>
-        <SvgText x={labelX} y={dataY} fontSize={fData} fontFamily="Courier" fill={theme.accent} textAnchor={labelAnchor}>
-          {`${hStr} ${pStr}`}
-        </SvgText>
-        <SvgText x={(station.centerTime ? x : labelX) + (station.timeOffsetX ?? 0)} y={tsY} fontSize={fTs} fontFamily="Courier" fill={theme.muted} textAnchor={station.centerTime ? 'middle' : labelAnchor}>
-          {ts}
-        </SvgText>
+        {/* Each visible item moves independently; hidden items keep their saved positions. */}
+        <G>
+          {displayOptions.degrees && dirLabel ? (
+            <SvgText transform={`translate(${itemOffset('degrees').x},${itemOffset('degrees').y})`}
+              x={(station.centerDegree ? x + (station.arrowOffsetX ?? 0) * zs : station.labelSide ? labelX : x + (station.arrowOffsetX ?? 0) * zs) + (station.degOffsetX ?? 0) * zs}
+              y={degY}
+              fontSize={fDeg}
+              fontFamily="Courier"
+              fill={theme.accent}
+              textAnchor={station.centerDegree || !station.labelSide ? 'middle' : labelAnchor}
+            >
+              {dirLabel}
+            </SvgText>
+          ) : null}
+          {displayOptions.arrows && travelDeg !== null && (
+            <Polygon transform={`translate(${itemOffset('arrows').x},${itemOffset('arrows').y})`} points={arrowPoints(x + (station.arrowOffsetX ?? 0) * zs, arrowCY, arrowLen, arrowWid, travelDeg)} fill={theme.accent} />
+          )}
+          {displayOptions.title ? <SvgText transform={`translate(${itemOffset('title').x},${itemOffset('title').y})`} x={labelX} y={nameY} fontSize={fName} fontFamily="Courier" fontWeight="bold" fill={theme.accent} textAnchor={labelAnchor}>{station.name}</SvgText> : null}
+          {displayOptions.swell ? <SvgText transform={`translate(${itemOffset('swell').x},${itemOffset('swell').y})`} x={labelX} y={dataY} fontSize={fData} fontFamily="Courier" fill={theme.accent} textAnchor={labelAnchor}>{`${hStr} ${pStr}`}</SvgText> : null}
+          {displayOptions.time ? <SvgText transform={`translate(${itemOffset('time').x},${itemOffset('time').y})`} x={(station.centerTime ? x : labelX) + (station.timeOffsetX ?? 0)} y={tsY} fontSize={fTs} fontFamily="Courier" fill={theme.muted} textAnchor={station.centerTime ? 'middle' : labelAnchor}>{ts}</SvgText> : null}
+          {isEditing && (
+            <Rect
+              x={labelMinX - 3}
+              y={minY}
+              width={hitW + 6}
+              height={maxY - minY}
+              stroke={theme.accent}
+              strokeWidth={1}
+              strokeDasharray="4 3"
+              fill="none"
+              rx={3}
+            />
+          )}
+        </G>
+        {/* Dot stays pinned to geographic coordinates */}
+        <Circle cx={x} cy={y} r={isEditing ? 4 : 2.55} fill={theme.accent} opacity={isEditing ? 0.5 : 1} />
       </G>
     );
   };
@@ -263,6 +398,22 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, onB
               <Path key={i} d={d} fill={theme.accent} fillRule="evenodd" />
             ))}
           </G>
+          {swellFront ? (() => {
+            const [a, b] = swellFront.ends.map(pt => {
+              const [bx, by] = projectBase(pt.lon, pt.lat);
+              return [bx * zoom + tx, by * zoom + ty];
+            });
+            return (
+              <Path
+                d={`M ${a[0].toFixed(1)} ${a[1].toFixed(1)} L ${b[0].toFixed(1)} ${b[1].toFixed(1)}`}
+                stroke={theme.accent}
+                strokeWidth={2}
+                strokeDasharray="9 6"
+                strokeLinecap="round"
+                opacity={0.75}
+              />
+            );
+          })() : null}
           <G>
             {nearshoreStations.map(renderStation)}
           </G>

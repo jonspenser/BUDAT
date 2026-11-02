@@ -25,6 +25,8 @@ export interface NearshoreStation {
   labelSpacing?: number;
   timeTop?: boolean;
   centerTime?: boolean;
+  centerDegree?: boolean;
+  centerLabels?: boolean;
   timeBottom?: boolean;
 }
 
@@ -41,9 +43,9 @@ export const NEARSHORE_STATIONS: NearshoreStation[] = [
   { id: '51208', name: 'HANALEI',    lat: 22.285, lon: -159.574, timeTop: true, labelOffsetX: -28, arrowOffsetX: -10, labelSpacing: 14, dotOffsetY: -5, degOffsetX: -5 },
   { id: '51201', name: 'WAIMEA BAY', lat: 21.671, lon: -158.118, timeTop: true, labelOffsetX: 6, labelSpacing: 14, dotOffsetY: -5 },
   { id: '51205', name: 'PAUWELA',    lat: 21.018, lon: -156.421, timeTop: true, labelOffsetX: 19, labelOffsetY: 5, labelSpacing: 14, degOffsetX: 5 },
-  { id: '51212', name: 'BARBERS PT', lat: 21.323, lon: -158.149, labelBelow: true, labelSide: 'left', dotOffsetX: -4, dotOffsetY: 6, degOffsetY: -11, degOffsetX: -5, labelOffsetX: 3, labelOffsetY: 34, labelSpacing: 14, centerTime: true, timeOffsetX: -23 },
-  { id: '51206', name: 'HILO',       lat: 19.779, lon: -154.970, timeTop: true, labelSide: 'right', labelOffsetX: 11, labelSpacing: 14, degOffsetY: 47, degOffsetX: 10 },
-  { id: '51213', name: 'LANAI',      lat: 20.750, lon: -157.002, labelBelow: true, labelOffsetX: 2, labelOffsetY: -23, labelSpacing: 14, dotOffsetY: 8, arrowOffsetY: 20 },
+  { id: '51212', name: 'BARBERS PT', lat: 21.323, lon: -158.149, labelBelow: true, labelSide: 'left', dotOffsetX: -4, dotOffsetY: 6, degOffsetY: -8, degOffsetX: 10, labelOffsetX: 3, labelOffsetY: 39, labelSpacing: 14, centerTime: true, timeOffsetX: -39 },
+  { id: '51206', name: 'HILO',       lat: 19.779, lon: -154.970, timeTop: true, labelSide: 'right', labelOffsetX: 8, labelOffsetY: -15, labelSpacing: 14, degOffsetY: 4, centerDegree: true },
+  { id: '51213', name: 'LANAI',      lat: 20.750, lon: -157.002, labelBelow: true, labelOffsetX: 2, labelOffsetY: -23, labelSpacing: 14, dotOffsetY: 8, arrowOffsetY: 0 },
   { id: '51002', name: 'SW BUOY',    lat: 17.079, lon: -157.510, labelBelow: true, labelOffsetY: -3 },
   { id: '51004', name: 'SE BUOY',    lat: 17.480, lon: -152.227, labelBelow: true },
 ];

@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import Svg, { Path, Circle, Text as SvgText } from 'react-native-svg';
+import Svg, { Path, Circle, Line, Text as SvgText } from 'react-native-svg';
 import { TidePrediction } from '../hooks/useTideData';
 import { Theme } from '../constants/colors';
 
@@ -42,6 +42,9 @@ export default function TideChart({ predictions, width, height, theme, dayOffset
   const chartW = Math.max(width - PAD_LEFT - PAD_RIGHT, 1);
   const chartH = CHART_HEIGHT - PAD_TOP - PAD_BOT;
 
+  // Live view spans today + tomorrow; a historical date stays a single day.
+  const spanHours = historicalDate ? 24 : 48;
+
   type HiloMarker = { x: number; y: number; type: 'H' | 'L'; timeLabel: string; htLabel: string };
   const { path, xTicks, hiloMarkers, now, nowY, nowHeight, nowLabel } = useMemo(() => {
     const empty = { path: '', xTicks: [], hiloMarkers: [] as HiloMarker[], now: null, nowY: null, nowHeight: null, nowLabel: '' };
@@ -71,9 +74,9 @@ export default function TideChart({ predictions, width, height, theme, dayOffset
     const allHours = predictions.map(p => toHours(p.time));
     const allHeights = predictions.map(p => p.height);
 
-    // Fixed 24-hour window: target day midnight → next midnight
+    // Fixed window: target day midnight → 24h (single day) or 48h (two days)
     const WIN_START = 0;
-    const WIN_END = 24;
+    const WIN_END = spanHours;
 
     const minH = Math.min(...allHeights) - 0.3;
     const maxH = Math.max(...allHeights) + 0.3;
@@ -114,9 +117,10 @@ export default function TideChart({ predictions, width, height, theme, dayOffset
       pathStr += ` L ${interpPts[i].x},${interpPts[i].y}`;
     }
 
-    // X-axis ticks: every 3 hours across the 24-hour window
+    // X-axis ticks: every 3 hours for one day, every 6 for two
     const xTickArr: { x: number; label: string }[] = [];
-    for (let h = WIN_START; h <= WIN_END; h += 3) {
+    const tickStep = spanHours > 24 ? 6 : 3;
+    for (let h = WIN_START; h <= WIN_END; h += tickStep) {
       xTickArr.push({ x: xScale(h), label: hourToLabel(h) });
     }
 
@@ -141,7 +145,7 @@ export default function TideChart({ predictions, width, height, theme, dayOffset
     }
     const nowYVal = nowHt !== null ? yScale(nowHt) : null;
 
-    // Hilo markers — only those within the 24h window
+    // Hilo markers — only those within the window
     const hiloArr: HiloMarker[] = [];
     predictions.forEach((p, i) => {
       const hr = allHours[i];
@@ -164,16 +168,35 @@ export default function TideChart({ predictions, width, height, theme, dayOffset
     });
 
     return { path: pathStr, xTicks: xTickArr, hiloMarkers: hiloArr, now: nowX, nowY: nowYVal, nowHeight: nowHt, nowLabel };
-  }, [predictions, chartW, chartH, dayOffset, historicalDate?.year, historicalDate?.month, historicalDate?.day, playheadHour]);
+  }, [predictions, chartW, chartH, spanHours, dayOffset, historicalDate?.year, historicalDate?.month, historicalDate?.day, playheadHour]);
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
-      <Text style={[styles.dayLabel, { color: historicalDate || dayOffset === 0 ? theme.accent : theme.muted }]}>
-        {historicalDate
-          ? `${historicalDate.year}-${String(historicalDate.month).padStart(2, '0')}-${String(historicalDate.day).padStart(2, '0')}`
-          : dayOffsetLabel(dayOffset)}
-      </Text>
+      {historicalDate ? (
+        <Text style={[styles.dayLabel, { color: theme.accent }]}>
+          {`${historicalDate.year}-${String(historicalDate.month).padStart(2, '0')}-${String(historicalDate.day).padStart(2, '0')}`}
+        </Text>
+      ) : null}
       <Svg width={width} height={CHART_HEIGHT}>
+
+        {/* Two-day view: day labels and a dotted midnight divider */}
+        {!historicalDate ? (
+          <>
+            <Line
+              x1={PAD_LEFT + chartW / 2} x2={PAD_LEFT + chartW / 2}
+              y1={PAD_TOP - 8} y2={CHART_HEIGHT - PAD_BOT + 6}
+              stroke={theme.muted} strokeWidth={1} strokeDasharray="2 4" opacity={0.6}
+            />
+            <SvgText x={PAD_LEFT + 4} y={12} fontSize={9} fontFamily="Courier" fontWeight="700" letterSpacing={1}
+              fill={dayOffset === 0 ? theme.accent : theme.muted}>
+              {dayOffsetLabel(dayOffset)}
+            </SvgText>
+            <SvgText x={PAD_LEFT + chartW / 2 + 6} y={12} fontSize={9} fontFamily="Courier" fontWeight="700" letterSpacing={1}
+              fill={theme.muted}>
+              {dayOffsetLabel(dayOffset + 1)}
+            </SvgText>
+          </>
+        ) : null}
 
         {/* X-axis labels */}
         {xTicks.map((tick, i) => (
@@ -192,13 +215,18 @@ export default function TideChart({ predictions, width, height, theme, dayOffset
 
         {/* Hilo markers: dotted vertical line + time + height labels */}
         {hiloMarkers.map((m, i) => {
+          // Stagger a label that would collide with the previous marker's label.
+          const prev = hiloMarkers[i - 1];
+          const prevBumped = i >= 2 && prev && m.x - hiloMarkers[i - 2].x < 36;
+          const bump = prev && m.x - prev.x < 36 && !prevBumped ? 22 : 0;
           const cx = PAD_LEFT + m.x;
           const cy = PAD_TOP + m.y;
           const isHigh = m.type === 'H';
           // Clamp low labels up if they'd overlap the x-axis
           const nearBottom = cy + 30 > CHART_HEIGHT - PAD_BOT;
-          const labelY = (isHigh || nearBottom) ? cy - 10 : cy + 18;
-          const htLabelY = (isHigh || nearBottom) ? cy - 20 : cy + 28;
+          const up = isHigh || nearBottom;
+          const labelY = (up ? cy - 10 : cy + 18) + (up ? -bump : bump);
+          const htLabelY = (up ? cy - 20 : cy + 28) + (up ? -bump : bump);
           return (
             <React.Fragment key={i}>
 <SvgText x={cx} y={htLabelY} fontSize={9} fontFamily="Courier" fill={theme.accent} textAnchor="middle" fontWeight="700">

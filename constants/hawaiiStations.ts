@@ -8,6 +8,8 @@ export interface HawaiiStation {
 
 export const HAWAII_STATIONS: HawaiiStation[] = [
   { id: 'kahului',    name: 'KAHULUI',    island: 'MAUI',    windStationId: 'KLIH1',  tideStationId: '1615395' },
+  { id: 'hookipa',    name: "HO'OKIPA",   island: 'MAUI',    windStationId: 'KLIH1',  tideStationId: '1615395' },
+  { id: 'hana',       name: 'HANA',        island: 'MAUI',    windStationId: 'KLIH1',  tideStationId: '1615395' },
   { id: 'lahaina',    name: 'LAHAINA',    island: 'MAUI',    windStationId: 'KLIH1',  tideStationId: 'TPT2799' },
   { id: 'kihei',      name: 'KIHEI',      island: 'MAUI',    windStationId: 'KLIH1',  tideStationId: 'TPT2797' },
   { id: 'honolulu',   name: 'HONOLULU',   island: 'OAHU',    windStationId: 'MOKH1',  tideStationId: '1612340' },
