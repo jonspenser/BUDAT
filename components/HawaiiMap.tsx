@@ -3,7 +3,7 @@ import { View, Text, Pressable } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { G, Polygon, Circle, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { MAP_BOUNDS, NearshoreStation } from '../constants/buoys';
-import { LatLon } from '../utils/swellFront';
+import { LatLon } from '../utils/swells';
 import { snapToCoast } from '../utils/snapToCoast';
 import { HawaiiStation } from '../constants/hawaiiStations';
 import { ISLAND_PATHS, ISLAND_REF_W } from '../constants/islandPaths';
@@ -33,12 +33,15 @@ interface Props {
   nearshoreData: Record<string, BuoyReading | null>;
   theme: Theme;
   displayOptions?: BuoyDisplayOptions;
-  swellFront?: { ends: [LatLon, LatLon] } | null;
+  /** One dashed line per swell in the water, at its estimated leading edge. */
+  swellFronts?: { id: string; label: string; ends: [LatLon, LatLon] }[];
   onBuoyPress?: (id: string) => void;
   onBuoyLongPress?: (id: string) => void;
   onBuoyTripleTap?: (id: string) => void;
   onSwipeUp?: () => void;
   onSwipeDown?: () => void;
+  onSwipeLeft?: () => void;
+  onSwipeRight?: () => void;
   isHistorical?: boolean;
   historicalLoading?: boolean;
   editBuoyId?: string | null;
@@ -84,7 +87,7 @@ function arrowPoints(cx: number, cy: number, len: number, wid: number, travelDeg
   return pts.map(([px, py]) => `${cx + px * cos - py * sin},${cy + px * sin + py * cos}`).join(' ');
 }
 
-function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swellFront = null, displayOptions = { title: true, time: true, swell: true, degrees: true, arrows: true, dataSource: 'swell' }, onBuoyPress, onBuoyLongPress, onBuoyTripleTap, onSwipeUp, onSwipeDown, isHistorical, historicalLoading, editBuoyId = null, buoyLabelOffsets = {}, onLabelDrag, tidePick = null }: Props) {
+function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swellFronts = [], displayOptions = { title: true, time: true, swell: true, degrees: true, arrows: true, dataSource: 'swell' }, onBuoyPress, onBuoyLongPress, onBuoyTripleTap, onSwipeUp, onSwipeDown, onSwipeLeft, onSwipeRight, isHistorical, historicalLoading, editBuoyId = null, buoyLabelOffsets = {}, onLabelDrag, tidePick = null }: Props) {
   const { lonMin, lonMax, latMin, latMax } = MAP_BOUNDS;
 
   // Zoom/pan happens inside the SVG (vector re-render) so everything stays
@@ -230,14 +233,26 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
       else onSwipeDown?.();
     });
 
-  const gesture = Gesture.Race(pinch, doubleTap, mapPan, labelDrag, verticalSwipe);
+  // One-finger sideways swipe pages between past swells, the map and future swells.
+  const horizontalSwipe = Gesture.Pan()
+    .runOnJS(true)
+    .enabled(zoom === 1 && !editBuoyId && !tidePick && !!(onSwipeLeft || onSwipeRight))
+    .activeOffsetX([-30, 30])
+    .failOffsetY([-20, 20])
+    .onEnd(e => {
+      if (Math.abs(e.translationX) < 50) return;
+      if (e.translationX < 0) onSwipeLeft?.();
+      else onSwipeRight?.();
+    });
+
+  const gesture = Gesture.Race(pinch, doubleTap, mapPan, labelDrag, verticalSwipe, horizontalSwipe);
 
   const renderStation = (station: (typeof nearshoreStations)[number]) => {
     const [bx, by] = projectBase(station.lon, station.lat);
     const x = bx * zoom + tx + (station.dotOffsetX ?? 0);
     const y = by * zoom + ty + (station.dotOffsetY ?? 0);
     const d = nearshoreData[station.id];
-    const offline = isHistorical ? !d : isOffline(d?.timestamp);
+    const offline = isHistorical ? !d : (!d?.projected && isOffline(d?.timestamp));
     const sourceHeight = displayOptions.dataSource === 'significant' ? d?.WVHT : (d?.SwH ?? d?.WVHT);
     const sourcePeriod = displayOptions.dataSource === 'significant' ? d?.DPD : (d?.SwP ?? d?.DPD);
     const sourceDirection = displayOptions.dataSource === 'significant' ? d?.MWD : (d?.SwD ?? d?.MWD);
@@ -364,7 +379,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
           {displayOptions.arrows && travelDeg !== null && (
             <Polygon transform={`translate(${itemOffset('arrows').x},${itemOffset('arrows').y})`} points={arrowPoints(x + (station.arrowOffsetX ?? 0) * zs, arrowCY, arrowLen, arrowWid, travelDeg)} fill={theme.accent} />
           )}
-          {displayOptions.title ? <SvgText transform={`translate(${itemOffset('title').x},${itemOffset('title').y})`} x={labelX} y={nameY} fontSize={fName} fontFamily="Courier" fontWeight="bold" fill={theme.accent} textAnchor={labelAnchor}>{station.name}</SvgText> : null}
+          {displayOptions.title ? <SvgText transform={`translate(${itemOffset('title').x},${itemOffset('title').y})`} x={labelX} y={nameY} fontSize={fName} fontFamily="Courier" fontWeight="bold" fill={theme.accent} textAnchor={labelAnchor}>{station.name + (d?.projected ? " ★" : "")}</SvgText> : null}
           {displayOptions.swell ? <SvgText transform={`translate(${itemOffset('swell').x},${itemOffset('swell').y})`} x={labelX} y={dataY} fontSize={fData} fontFamily="Courier" fill={theme.accent} textAnchor={labelAnchor}>{`${hStr} ${pStr}`}</SvgText> : null}
           {displayOptions.time ? <SvgText transform={`translate(${itemOffset('time').x},${itemOffset('time').y})`} x={(station.centerTime ? x : labelX) + (station.timeOffsetX ?? 0)} y={tsY} fontSize={fTs} fontFamily="Courier" fill={theme.muted} textAnchor={station.centerTime ? 'middle' : labelAnchor}>{ts}</SvgText> : null}
           {isEditing && (
@@ -421,22 +436,38 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
               <Path key={i} d={d} fill={theme.accent} fillRule="evenodd" />
             ))}
           </G>
-          {swellFront && !tidePick ? (() => {
-            const [a, b] = swellFront.ends.map(pt => {
+          {!tidePick && swellFronts.map(front => {
+            const [a, b] = front.ends.map(pt => {
               const [bx, by] = projectBase(pt.lon, pt.lat);
               return [bx * zoom + tx, by * zoom + ty];
             });
+            // Label where the line passes closest to the middle of the map.
+            const vx = b[0] - a[0], vy = b[1] - a[1];
+            const len2 = vx * vx + vy * vy || 1;
+            const u = Math.max(0, Math.min(1, ((width / 2 - a[0]) * vx + (height / 2 - a[1]) * vy) / len2));
+            const lx = a[0] + u * vx, ly = a[1] + u * vy;
+            const onMap = lx > 24 && lx < width - 24 && ly > 12 && ly < height - 6;
             return (
-              <Path
-                d={`M ${a[0].toFixed(1)} ${a[1].toFixed(1)} L ${b[0].toFixed(1)} ${b[1].toFixed(1)}`}
-                stroke={theme.accent}
-                strokeWidth={2}
-                strokeDasharray="9 6"
-                strokeLinecap="round"
-                opacity={0.75}
-              />
+              <G key={front.id}>
+                <Path
+                  d={`M ${a[0].toFixed(1)} ${a[1].toFixed(1)} L ${b[0].toFixed(1)} ${b[1].toFixed(1)}`}
+                  stroke={theme.accent}
+                  strokeWidth={2}
+                  strokeDasharray="9 6"
+                  strokeLinecap="round"
+                  opacity={0.75}
+                />
+                {onMap ? (
+                  <>
+                    <SvgText x={lx} y={ly - 5} fontSize={10} fontFamily="Courier" fontWeight="bold" textAnchor="middle"
+                      stroke={theme.background} strokeWidth={3} fill={theme.background}>{front.label}</SvgText>
+                    <SvgText x={lx} y={ly - 5} fontSize={10} fontFamily="Courier" fontWeight="bold" textAnchor="middle"
+                      fill={theme.accent}>{front.label}</SvgText>
+                  </>
+                ) : null}
+              </G>
             );
-          })() : null}
+          })}
           <G>
             {tidePick ? null : nearshoreStations.map(renderStation)}
           </G>

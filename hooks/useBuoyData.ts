@@ -22,6 +22,7 @@ export interface BuoyReading {
   ATMP: number | null;  // Air temp (°C)
   WTMP: number | null;  // Water temp (°C)
   PRES: number | null;  // Pressure (hPa)
+  projected?: boolean;  // true = estimated from upstream buoys, not measured
 }
 
 // Serialized form for AsyncStorage (Date stored as ISO string)

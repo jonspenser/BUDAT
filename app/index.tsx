@@ -4,7 +4,7 @@ import {
   View,
   Text,
   StyleSheet,
-  Dimensions,
+  useWindowDimensions,
   SafeAreaView,
   ActivityIndicator,
   ScrollView,
@@ -22,6 +22,7 @@ import { NEARSHORE_STATIONS } from '../constants/buoys';
 import { isOffline, getCardinalDirection, formatHawaiiTime } from '../constants/formatters';
 import { HAWAII_STATIONS } from '../constants/hawaiiStations';
 import { useBuoyData, BuoyReading } from '../hooks/useBuoyData';
+import { projectPauwelaAt, projectPauwelaHistory } from '../utils/projectedBuoy';
 import { useTideData } from '../hooks/useTideData';
 import { useWindData } from '../hooks/useWindData';
 import { requestNotificationPermission } from '../hooks/useSwellAlerts';
@@ -43,17 +44,25 @@ import { useSelectedStation } from '../hooks/useSelectedStation';
 import { useGPSStation } from '../hooks/useGPSStation';
 import { blendAt, predictHiLo, hawaiiToday } from '../utils/preciseTide';
 import HawaiiMap, { BuoyDisplayOptions } from '../components/HawaiiMap';
-import { computeSwellFront } from '../utils/swellFront';
+import { swellFrontLine, swellName, isGroundswell } from '../utils/swells';
+import { useSwellTracker, SOURCE_COORDS } from '../hooks/useSwellTracker';
+import BuoyReadingsPanel from '../components/BuoyReadingsPanel';
+import { PastSwellsPage, FutureSwellsPage } from '../components/SwellPages';
 import HistoricalDateEntry, { HistoricalDate } from '../components/HistoricalDateEntry';
 import TideChart from '../components/TideChart';
 
-const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
-// Give the map's southern buoy labels a little more vertical room. This moves
-// the map/tide boundary down toward the KAHULUI heading without moving labels.
-const TIDE_H = Math.floor(SCREEN_H * 0.38) - 24;
+// Live window size, so layout follows resizing (e.g. full screen on Mac/iPad).
+function useScreen() {
+  const { width: SCREEN_W, height: SCREEN_H } = useWindowDimensions();
+  // Give the map's southern buoy labels a little more vertical room. This moves
+  // the map/tide boundary down toward the KAHULUI heading without moving labels.
+  const TIDE_H = Math.floor(SCREEN_H * 0.38) - 24;
+  return { SCREEN_W, SCREEN_H, TIDE_H };
+}
 const WIND_INFO_H = 180;
 const WIND_ARROW = 40;
 const MAP_DISPLAY_KEY = '@budat/map_display/v1';
+const PROJECTED_KEY = '@budat/projected_readings/v1';
 const SWELL_TRACKING_KEY = '@budat/swell_tracking/v1';
 const PRECISE_TIDE_KEY = '@budat/precise_tide/v1';
 const DEFAULT_MAP_DISPLAY: BuoyDisplayOptions = { title: true, time: true, swell: true, degrees: true, arrows: true, dataSource: 'swell' };
@@ -113,7 +122,8 @@ const SPARKLINE_DIVIDER_H = 54;
 const SPARKLINE_BASE_W = 135;   // width the graph was centered on; left edge stays here
 const SPARKLINE_GRAPH_W = 162;  // 135 * 1.2, extended to the right
 
-function SparklineDivider({ buoyId, history, theme }: { buoyId: string | null; history: Record<string, { timestamp: Date; SwH?: number | null; WVHT?: number | null; SwP?: number | null; DPD?: number | null }[]>; theme: Theme }) {
+function SparklineDivider({ buoyId, history, theme }: { buoyId: string | null; history: Record<string, { timestamp: Date; SwH?: number | null; WVHT?: number | null; SwP?: number | null; DPD?: number | null}[]>; theme: Theme }) {
+  const { SCREEN_W } = useScreen();
   const [progress, setProgress] = React.useState(0);
   const [hours, setHours] = React.useState<12 | 24>(12);
   // Keeps the last buoy's data on screen while the graph slides back down.
@@ -926,7 +936,9 @@ interface BuoyGridProps {
   nearshoreData: Record<string, BuoyReading | null>;
   nearshoreHistory: Record<string, BuoyReading[]>;
   graphBuoyIds: string[];
-  swellFront: React.ComponentProps<typeof HawaiiMap>['swellFront'];
+  swellFronts: React.ComponentProps<typeof HawaiiMap>['swellFronts'];
+  onSwipeLeft?: () => void;
+  onSwipeRight?: () => void;
   displayOptions: BuoyDisplayOptions;
   theme: Theme;
   onBuoyPress: (id: string) => void;
@@ -961,7 +973,9 @@ const BuoyGrid = React.memo(function BuoyGrid({
   nearshoreData,
   nearshoreHistory,
   graphBuoyIds,
-  swellFront,
+  swellFronts,
+  onSwipeLeft,
+  onSwipeRight,
   displayOptions,
   theme,
   onBuoyPress,
@@ -991,6 +1005,7 @@ const BuoyGrid = React.memo(function BuoyGrid({
   onLabelDrag,
   tidePick,
 }: BuoyGridProps) {
+  const { SCREEN_W } = useScreen();
   const [mapH, setMapH] = useState(300);
   const guardedSwipeUp = useCallback(() => { if (!graphBuoyIds[0]) onSwipeUp?.(); }, [onSwipeUp, graphBuoyIds]);
   const guardedSwipeDown = useCallback(() => { onSwipeDown?.(); }, [onSwipeDown]);
@@ -1071,7 +1086,9 @@ const BuoyGrid = React.memo(function BuoyGrid({
           nearshoreStations={NEARSHORE_STATIONS}
           nearshoreData={nearshoreData}
           theme={theme}
-          swellFront={swellFront}
+          swellFronts={swellFronts}
+          onSwipeLeft={onSwipeLeft}
+          onSwipeRight={onSwipeRight}
           displayOptions={displayOptions}
           onBuoyPress={onBuoyPress}
           onBuoyLongPress={onBuoyLongPress}
@@ -1238,12 +1255,14 @@ const historicalStyles = StyleSheet.create({
 
 
 export default function HomeScreen() {
+  const { SCREEN_W, TIDE_H } = useScreen();
   const { theme, mode: themeMode, setMode: setThemeMode } = useTheme();
   const [heldGraphBuoyId, setHeldGraphBuoyId] = useState<string | null>(null);
 
+  // Tapping a buoy swaps the tide/conditions area for its recent readings.
+  const [readingsBuoyId, setReadingsBuoyId] = useState<string | null>(null);
   const handleBuoyPress = useCallback((id: string) => {
-    Linking.openURL(`https://www.ndbc.noaa.gov/station_page.php?station=${encodeURIComponent(id)}`)
-      .catch(() => {});
+    setReadingsBuoyId(current => (current === id ? null : id));
   }, []);
 
   const handleBuoyLongPress = useCallback((id: string) => {
@@ -1272,30 +1291,48 @@ export default function HomeScreen() {
 
   // Memoized so the map/grid only re-render when a buoy's data actually
   // changes, not on every unrelated state update (theme tick, modal open, ...).
+  const [projectedOn, setProjectedOn] = useState(true);
+  const [projectedLoaded, setProjectedLoaded] = useState(false);
+  useEffect(() => {
+    AsyncStorage.getItem(PROJECTED_KEY).then(raw => raw && setProjectedOn(raw === '1')).catch(() => {}).finally(() => setProjectedLoaded(true));
+  }, []);
+  useEffect(() => {
+    if (projectedLoaded) AsyncStorage.setItem(PROJECTED_KEY, projectedOn ? '1' : '0').catch(() => {});
+  }, [projectedOn, projectedLoaded]);
+  const pauwelaOffline = isOffline(pauwela.data?.timestamp);
+  const pauwelaProjected = useMemo(() => {
+    if (!projectedOn || !pauwelaOffline) return null;
+    const now = Date.now();
+    return {
+      data: projectPauwelaAt(now, waimeaBay.history, nwBuoy.history),
+      history: projectPauwelaHistory(now, waimeaBay.history, nwBuoy.history),
+    };
+  }, [projectedOn, pauwelaOffline, waimeaBay.history, nwBuoy.history]);
+
   const nearshoreData: Record<string, BuoyReading | null> = useMemo(() => ({
     '51001': nwBuoy.data,
     '51000': neBuoy.data,
     '51208': hanalei.data,
     '51201': waimeaBay.data,
-    '51205': pauwela.data,
+    '51205': pauwelaProjected?.data ?? pauwela.data,
     '51212': barberspt.data,
     '51206': hilo.data,
     '51213': lanai.data,
     '51002': swBuoy.data,
     '51004': seBuoy.data,
-  }), [nwBuoy.data, neBuoy.data, hanalei.data, waimeaBay.data, pauwela.data, barberspt.data, hilo.data, lanai.data, swBuoy.data, seBuoy.data]);
+  }), [nwBuoy.data, neBuoy.data, hanalei.data, waimeaBay.data, pauwela.data, barberspt.data, hilo.data, lanai.data, swBuoy.data, seBuoy.data, pauwelaProjected]);
   const nearshoreHistory: Record<string, BuoyReading[]> = useMemo(() => ({
     '51001': nwBuoy.history,
     '51000': neBuoy.history,
     '51208': hanalei.history,
     '51201': waimeaBay.history,
-    '51205': pauwela.history,
+    '51205': pauwelaProjected?.history.length ? pauwelaProjected.history : pauwela.history,
     '51212': barberspt.history,
     '51206': hilo.history,
     '51213': lanai.history,
     '51002': swBuoy.history,
     '51004': seBuoy.history,
-  }), [nwBuoy.history, neBuoy.history, hanalei.history, waimeaBay.history, pauwela.history, barberspt.history, hilo.history, lanai.history, swBuoy.history, seBuoy.history]);
+  }), [nwBuoy.history, neBuoy.history, hanalei.history, waimeaBay.history, pauwela.history, barberspt.history, hilo.history, lanai.history, swBuoy.history, seBuoy.history, pauwelaProjected]);
 
   // ── Swell tracker: where the leading edge of the NW swell is now ──
   const [swellTracking, setSwellTracking] = useState(false);
@@ -1316,11 +1353,26 @@ export default function HomeScreen() {
     const timer = setInterval(() => setSwellNow(Date.now()), 60000);
     return () => clearInterval(timer);
   }, [swellTracking]);
-  const swellFront = useMemo(() => {
-    if (!swellTracking) return null;
-    const nw = NEARSHORE_STATIONS.find(station => station.id === '51001');
-    return nw ? computeSwellFront(nwBuoy.history, { lat: nw.lat, lon: nw.lon }, swellNow) : null;
-  }, [swellTracking, swellNow, nwBuoy.history]);
+  // Every swell in the water, from the offshore buoys' full spectra.
+  const swellTracker = useSwellTracker();
+  const swellFronts = useMemo(() => {
+    if (!swellTracking) return [];
+    return swellTracker.active.filter(isGroundswell).flatMap(sw => {
+      const origin = SOURCE_COORDS[sw.originId];
+      const onset = sw.arrivals[sw.originId];
+      if (!origin || onset == null) return [];
+      const line = swellFrontLine(origin, onset, sw.tpMax, sw.dir, swellNow);
+      // Long gone past the islands — the list still has it, the map doesn't need it.
+      if (line.travelKm > 2500) return [];
+      return [{ id: sw.id, label: swellName(sw), ends: line.ends }];
+    });
+  }, [swellTracking, swellNow, swellTracker.active]);
+
+  // Pages: 0 = past swells, 1 = map, 2 = future swells.
+  const pageAnim = useRef(new Animated.Value(1)).current;
+  const goPage = useCallback((p: number) => {
+    Animated.spring(pageAnim, { toValue: p, useNativeDriver: true, bounciness: 0, speed: 16 }).start();
+  }, [pageAnim]);
 
   // ── Historical mode ──
   const [historicalMode, setHistoricalMode] = useState(false);
@@ -1609,9 +1661,10 @@ export default function HomeScreen() {
       seBuoy.refetch(),
       refetchTides(),
       refetchWind(),
+      swellTracker.refresh(),
     ]);
     setIsRefreshing(false);
-  }, [nwBuoy, neBuoy, hanalei, waimeaBay, pauwela, barberspt, hilo, lanai, swBuoy, seBuoy, refetchTides, refetchWind]);
+  }, [nwBuoy, neBuoy, hanalei, waimeaBay, pauwela, barberspt, hilo, lanai, swBuoy, seBuoy, refetchTides, refetchWind, swellTracker.refresh]);
 
   const handleHistoricalDateChange = useCallback((date: HistoricalDate) => {
     setHistoricalPlaybackPrepared(false);
@@ -1734,7 +1787,9 @@ export default function HomeScreen() {
         nearshoreData={displayedNearshoreData}
         nearshoreHistory={nearshoreHistory}
         graphBuoyIds={heldGraphBuoyId ? [heldGraphBuoyId] : []}
-        swellFront={swellFront}
+        swellFronts={historicalMode ? [] : swellFronts}
+        onSwipeLeft={historicalMode ? undefined : () => goPage(2)}
+        onSwipeRight={historicalMode ? undefined : () => goPage(0)}
         displayOptions={mapDisplay}
         theme={theme}
         onBuoyPress={handleBuoyPress}
@@ -1800,6 +1855,16 @@ export default function HomeScreen() {
             } : {}),
           }}
         />
+        {readingsBuoyId ? (
+          <View style={{ height: TIDE_H }}>
+            <BuoyReadingsPanel
+              buoyId={readingsBuoyId}
+              history={nearshoreHistory[readingsBuoyId] ?? []}
+              theme={theme}
+              onClose={() => setReadingsBuoyId(null)}
+            />
+          </View>
+        ) : (<>
         <View style={{ height: WIND_INFO_H, justifyContent: 'center', alignItems: 'center', paddingBottom: 30, paddingTop: 80 }}>
           <WindTideBar
             windData={windData}
@@ -1833,6 +1898,7 @@ export default function HomeScreen() {
             />
           </View>
         )}
+        </>)}
       </View>
     </ScrollView>
   );
@@ -1867,7 +1933,44 @@ export default function HomeScreen() {
         style={{ flex: 1 }}
         onLayout={e => setPagerHeight(e.nativeEvent.layout.height)}
       >
-        {pagerHeight > 0 && renderMapTidePage()}
+        {pagerHeight > 0 && (
+          <Animated.View
+            style={{
+              flexDirection: 'row',
+              width: SCREEN_W * 3,
+              height: pagerHeight,
+              transform: [{ translateX: Animated.multiply(pageAnim, -SCREEN_W) }],
+            }}
+          >
+            <PastSwellsPage
+              past={swellTracker.past}
+              active={swellTracker.active}
+              width={SCREEN_W}
+              height={pagerHeight}
+              theme={theme}
+              now={swellTracker.now}
+              loading={swellTracker.loading}
+              error={swellTracker.error}
+              onRefresh={swellTracker.refresh}
+              onBack={() => goPage(1)}
+            />
+            <View style={{ width: SCREEN_W, height: pagerHeight }}>
+              {renderMapTidePage()}
+            </View>
+            <FutureSwellsPage
+              incoming={swellTracker.incoming}
+              forecast={swellTracker.forecast}
+              width={SCREEN_W}
+              height={pagerHeight}
+              theme={theme}
+              now={swellTracker.now}
+              loading={swellTracker.loading}
+              error={swellTracker.error}
+              onRefresh={swellTracker.refresh}
+              onBack={() => goPage(1)}
+            />
+          </Animated.View>
+        )}
         {/* Vintage tape machine — floats above the tide chart during historical playback */}
         {historicalMode && (
           <VintageTapeControls
@@ -1939,9 +2042,22 @@ export default function HomeScreen() {
                 <Text style={[styles.consolePanelLabel, { color: theme.muted }]}>SWELL TRACKER</Text>
                 <View style={[styles.consoleScrewRight, { backgroundColor: theme.accentDim }]} />
               </View>
-              <Text style={[styles.settingsHelp, { color: theme.muted, marginHorizontal: 14, marginTop: 10 }]}>Draws a line where the front of the current NW swell is, estimated from the NW buoy.</Text>
+              <Text style={[styles.settingsHelp, { color: theme.muted, marginHorizontal: 14, marginTop: 10 }]}>Draws a line for every groundswell in the water, where its front should be now, from the buoy that saw it first. Swipe the map right for past swells, left for future swells.</Text>
               <View style={styles.switchRow}>
                 <FlipSwitch value={swellTracking} onToggle={() => setSwellTracking(v => !v)} label="FRONT" theme={theme} />
+              </View>
+            </View>
+
+            {/* ── PROJECTED READINGS — on/off ── */}
+            <View style={[styles.consolePanel, { borderColor: theme.accentDim }]}>
+              <View style={[styles.consolePanelHead, { borderBottomColor: theme.accentDim }]}>
+                <View style={[styles.consoleScrewLeft, { backgroundColor: theme.accentDim }]} />
+                <Text style={[styles.consolePanelLabel, { color: theme.muted }]}>PROJECTED READINGS</Text>
+                <View style={[styles.consoleScrewRight, { backgroundColor: theme.accentDim }]} />
+              </View>
+              <Text style={[styles.settingsHelp, { color: theme.muted, marginHorizontal: 14, marginTop: 10 }]}>When a buoy is offline (Pauwela), show an estimate marked with a ★, built from the Waimea and NW buoys. Tested against history, it is typically within about 1.4 ft.</Text>
+              <View style={styles.switchRow}>
+                <FlipSwitch value={projectedOn} onToggle={() => setProjectedOn(v => !v)} label="PROJECTED" theme={theme} />
               </View>
             </View>
 
