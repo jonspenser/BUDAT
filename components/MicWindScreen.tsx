@@ -13,7 +13,7 @@ import {
 import Svg, { Circle, Path, Line, G, Text as SvgText } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { Theme } from '../constants/colors';
-import { headingToCardinal } from '../hooks/useMicWind';
+import { headingToCardinal } from '../constants/compass';
 import { saveWindReading, useWindReadings } from '../hooks/useWindReadings';
 import {
   WindMeter,

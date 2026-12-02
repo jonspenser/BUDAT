@@ -14,6 +14,7 @@ import Svg, { Path, Line, Circle, G, Text as SvgText } from 'react-native-svg';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useBuoyData, BuoyReading, fetchBuoyRows } from '../../hooks/useBuoyData';
 import { useSwellLogContext } from '../../contexts/SwellLogContext';
+import { FEATURES } from '../../constants/features';
 import { useTheme } from '../../hooks/useTheme';
 import { NEARSHORE_STATIONS } from '../../constants/buoys';
 import {
@@ -372,11 +373,15 @@ export default function BuoyDetailScreen() {
           <Text style={[styles.stationName, { color: theme.accent }]}>{station?.name ?? id}</Text>
           <Text style={[styles.stationId, { color: theme.muted }]}>{id}</Text>
         </View>
-        <TouchableOpacity onPress={handleLogSwell} style={styles.backBtn} disabled={!data || loggedNow}>
-          <Text style={[styles.backText, { color: loggedNow ? theme.muted : theme.accent }]}>
-            {loggedNow ? 'SAVED' : 'LOG ›'}
-          </Text>
-        </TouchableOpacity>
+        {FEATURES.logbook ? (
+          <TouchableOpacity onPress={handleLogSwell} style={styles.backBtn} disabled={!data || loggedNow}>
+            <Text style={[styles.backText, { color: loggedNow ? theme.muted : theme.accent }]}>
+              {loggedNow ? 'SAVED' : 'LOG ›'}
+            </Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.backBtn} />
+        )}
       </View>
       <View style={[styles.headerDivider, { backgroundColor: theme.accent }]} />
 

@@ -7,13 +7,18 @@ import {
   SafeAreaView,
   StyleSheet,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
+import { FEATURES } from '../constants/features';
 import { useSwellLogContext } from '../contexts/SwellLogContext';
 import { useTheme } from '../hooks/useTheme';
 import { checkAndNotify } from '../hooks/useSwellAlerts';
 import { getCardinalDirection } from '../constants/formatters';
 
-export default function AlertsScreen() {
+export default function AlertsRoute() {
+  return FEATURES.logbook ? <AlertsScreen /> : <Redirect href="/" />;
+}
+
+function AlertsScreen() {
   const theme = useTheme();
   const router = useRouter();
   const { records, disableAlert } = useSwellLogContext();

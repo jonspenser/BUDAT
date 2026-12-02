@@ -14,7 +14,8 @@ import {
 } from 'react-native';
 import Svg, { Polygon, Path, Circle } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useRouter } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
+import { FEATURES } from '../constants/features';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 // import { Audio } from 'expo-av'; // disabled: expo-av crashes on iOS 26
@@ -1367,7 +1368,11 @@ function NbThemeProvider({ children }: { children: React.ReactNode }) {
 
 // ── Full screen (back button + safe area) ─────────────────────────────────────
 
-export default function LogbookScreen() {
+export default function LogbookRoute() {
+  return FEATURES.logbook ? <LogbookScreen /> : <Redirect href="/" />;
+}
+
+function LogbookScreen() {
   const appTheme = useTheme();
   const isNight = appTheme.background === '#0a0000';
   const nbColors = isNight ? NIGHT_COLORS : DAY_COLORS;

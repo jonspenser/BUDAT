@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import * as Notifications from 'expo-notifications';
 import { SwellLogProvider } from '../contexts/SwellLogContext';
+import { FEATURES } from '../constants/features';
 import { registerSwellAlertTask } from '../tasks/swellAlertTask'; // defineTask runs at module load
 
 Notifications.setNotificationHandler({
@@ -18,7 +19,7 @@ Notifications.setNotificationHandler({
 
 export default function RootLayout() {
   useEffect(() => {
-    registerSwellAlertTask().catch(() => {});
+    if (FEATURES.logbook) registerSwellAlertTask().catch(() => {});
   }, []);
 
   return (

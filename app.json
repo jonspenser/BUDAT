@@ -14,17 +14,19 @@
       "resizeMode": "contain",
       "backgroundColor": "#0A1628"
     },
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
-      "supportsTablet": true,
+      "supportsTablet": false,
       "bundleIdentifier": "com.budat.app",
       "jsEngine": "hermes",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSCameraUsageDescription": "Take a photo of the ocean to attach to your swell log.",
-        "NSPhotoLibraryUsageDescription": "Select a photo from your library to attach to your swell log.",
+        "NSPhotoLibraryUsageDescription": "Choose a photo from your library to attach to your swell log.",
         "NSMicrophoneUsageDescription": "Measure wind speed using the microphone as an anemometer.",
-        "NSUserNotificationUsageDescription": "Receive alerts when saved swell conditions are detected at offshore buoys."
+        "NSMotionUsageDescription": "Read your phone's compass heading to find wind direction in the wind meter."
       },
       "buildNumber": "20"
     },
@@ -53,8 +55,15 @@
     "sdkVersion": "54.0.0",
     "plugins": [
       "expo-router",
-      ["expo-background-fetch"],
-      ["expo-notifications", { "sounds": [] }]
+      [
+        "expo-background-fetch"
+      ],
+      [
+        "expo-notifications",
+        {
+          "sounds": []
+        }
+      ]
     ]
   }
 }

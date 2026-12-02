@@ -36,6 +36,7 @@ import HawaiiMap from '../components/HawaiiMap';
 import HistoricalDateEntry, { HistoricalDate } from '../components/HistoricalDateEntry';
 import TideChart from '../components/TideChart';
 import { LogbookPage } from './logbook';
+import { FEATURES } from '../constants/features';
 import { ForecastPage } from './forecast';
 import MicWindScreen from '../components/MicWindScreen';
 
@@ -639,8 +640,10 @@ const historicalStyles = StyleSheet.create({
   },
 });
 
-const SCREEN_LABELS = ['MAP', 'FORECAST', 'LOG', 'MIC'] as const;
-const REAL_PAGES = SCREEN_LABELS.length; // 4
+const SCREEN_LABELS: readonly string[] = FEATURES.logbook
+  ? ['MAP', 'FORECAST', 'LOG', 'MIC']
+  : ['MAP', 'FORECAST', 'MIC'];
+const REAL_PAGES = SCREEN_LABELS.length;
 
 // Hawaii winter = Nov–Apr (north swells dominate)
 function isHawaiiWinter(): boolean {
@@ -1225,8 +1228,10 @@ export default function HomeScreen() {
             {/* Page 1: Forecast */}
             <ForecastPage height={pagerHeight} theme={theme} stationId={selectedStation.id} />
 
-            {/* Page 2: Log Book */}
-            <LogbookPage height={pagerHeight} theme={theme} onTakeWindReading={openWindMeter} />
+            {/* Log Book */}
+            {FEATURES.logbook && (
+              <LogbookPage height={pagerHeight} theme={theme} onTakeWindReading={openWindMeter} />
+            )}
 
             {/* Page 3: Mic Wind */}
             <MicWindScreen key="real-mic" height={pagerHeight} theme={theme} active={activeScreen === REAL_PAGES - 1} />
