@@ -19,12 +19,12 @@ BUDAT puts Hawaii's ocean buoys on one screen. See wave height, period, and dire
 - Live map of NOAA buoys around Hawaii, updated as new readings arrive
 - Swell and wind-wave breakdown at each buoy
 - Tides for the day, with sunrise and sunset
-- Surf forecast charts
+- Surf forecast charts from the University of Hawaii's Hawaii wave model, split into swell and wind waves
 - Historical mode: scrub back through past years of buoy data
 - Wind meter: hold your phone into the wind and measure wind speed and direction with the microphone and compass
 - Day and night themes, including a red-on-black night mode
 
-Data comes from NOAA's National Data Buoy Center, NOAA Tides & Currents, PacIOOS at the University of Hawaii, and Open-Meteo. BUDAT is for information only and is not a substitute for official marine forecasts or warnings.
+Data comes from NOAA's National Data Buoy Center, NOAA Tides & Currents, and PacIOOS at the University of Hawaii. BUDAT is for information only and is not a substitute for official marine forecasts or warnings.
 
 **Keywords** (100 characters max):
 surf,buoy,swell,hawaii,waves,tide,noaa,ocean,forecast,wind,north shore,oahu,maui,kauai
@@ -85,4 +85,3 @@ Needs you:
 ## Open questions before submitting
 
 - **iOS 26 crash.** `main`'s history has several commits about a crash on iOS 26 in Release builds (Hermes, TurboModules). The release branch builds in Release mode with the new architecture off. Make sure a TestFlight build of this branch opens and runs on an iOS 26 phone before submitting. Apple tests on current iOS.
-- **Open-Meteo license.** Open-Meteo's free API is for non-commercial use. A free app with no ads should be fine. If BUDAT ever charges money or shows ads, it needs an Open-Meteo subscription. Their license also asks for credit, and the forecast page's "OPEN-METEO" label may be enough, but "Data: Open-Meteo.com" is safer.

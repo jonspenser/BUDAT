@@ -26,7 +26,7 @@ function isoZ(d: Date): string {
   return d.toISOString().slice(0, 19) + 'Z';
 }
 
-function startOfTodayHstUtc(now = new Date()): Date {
+export function startOfTodayHstUtc(now = new Date()): Date {
   const hst = new Date(now.getTime() - 10 * 3600_000);
   return new Date(Date.UTC(
     hst.getUTCFullYear(),
@@ -38,7 +38,7 @@ function startOfTodayHstUtc(now = new Date()): Date {
   ));
 }
 
-async function getCoverageEnd(): Promise<Date> {
+export async function getCoverageEnd(): Promise<Date> {
   const res = await fetch(INFO);
   if (!res.ok) throw new Error(`HTTP ${res.status}: WW3 metadata unavailable`);
 

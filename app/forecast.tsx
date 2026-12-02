@@ -10,7 +10,7 @@ import {
 import Svg, { Path, Circle, Line, Polygon, Text as SvgText } from 'react-native-svg';
 import { useWaveForecast, WaveForecastPoint } from '../hooks/useWaveForecast';
 import { useWindForecast, WindForecastPoint } from '../hooks/useWindForecast';
-import { useOpenMeteoForecast, OpenMeteoPoint } from '../hooks/useOpenMeteoForecast';
+import { useSwellSplitForecast, SwellSplitPoint } from '../hooks/useSwellSplitForecast';
 
 const { width: SCREEN_W } = Dimensions.get('window');
 
@@ -20,7 +20,7 @@ export const FORECAST_COORDS: Record<string, { lat: number; lon: number; label: 
   kahului:    { lat: 21.00, lon: -156.50, label: 'NORTH MAUI' },
   honolulu:   { lat: 21.30, lon: -157.95, label: 'NORTH SHORE' },
   nawiliwili: { lat: 21.90, lon: -159.30, label: 'NORTH KAUAI' },
-  hilo:       { lat: 19.75, lon: -155.10, label: 'HILO' },
+  hilo:       { lat: 19.75, lon: -155.00, label: 'HILO' },
   kawaihae:   { lat: 20.00, lon: -155.85, label: 'WEST HAWAII' },
 };
 
@@ -29,7 +29,7 @@ export const SOUTH_FORECAST_COORDS: Record<string, { lat: number; lon: number; l
   honolulu:   { lat: 21.20, lon: -157.90, label: 'SOUTH SHORE' },
   nawiliwili: { lat: 21.83, lon: -159.50, label: 'SOUTH KAUAI' },
   hilo:       { lat: 18.90, lon: -155.65, label: 'KA LAE' },
-  kawaihae:   { lat: 19.50, lon: -155.97, label: 'SOUTH KONA' },
+  kawaihae:   { lat: 19.50, lon: -156.00, label: 'SOUTH KONA' },
 };
 
 // ── Time helpers ──────────────────────────────────────────────────────────────
@@ -415,7 +415,7 @@ function CombinedForecastChart({
   );
 }
 
-// ── Open-Meteo swell+windwave chart ──────────────────────────────────────────
+// ── Swell + wind-wave chart ──────────────────────────────────────────
 
 function swellDirLabel(deg: number): string {
   // Returns N / NE / E / SE / S / SW / W / NW based on incoming direction
@@ -423,10 +423,10 @@ function swellDirLabel(deg: number): string {
   return ['N','NE','E','SE','S','SW','W','NW'][idx];
 }
 
-function OpenMeteoChart({
+function SwellSplitChart({
   forecast, width, height, theme,
 }: {
-  forecast: OpenMeteoPoint[];
+  forecast: SwellSplitPoint[];
   width: number;
   height: number;
   theme: any;
@@ -635,8 +635,8 @@ export function ForecastPage({ height, theme, stationId }: ForecastPageProps) {
   const { forecast: waveFc, loading: waveLoading, error: waveErr } = useWaveForecast(coords.lat, coords.lon);
   const { forecast: windFc, loading: windLoading, error: windErr } = useWindForecast(coords.lat, coords.lon);
   const { forecast: southFc, loading: southLoading } = useWaveForecast(southCoords.lat, southCoords.lon);
-  const { forecast: omNorthFc, loading: omNorthLoading } = useOpenMeteoForecast(coords.lat, coords.lon);
-  const { forecast: omSouthFc, loading: omSouthLoading } = useOpenMeteoForecast(southCoords.lat, southCoords.lon);
+  const { forecast: splitNorthFc, loading: splitNorthLoading } = useSwellSplitForecast(coords.lat, coords.lon);
+  const { forecast: splitSouthFc, loading: splitSouthLoading } = useSwellSplitForecast(southCoords.lat, southCoords.lon);
 
   const loading = waveLoading && waveFc.length === 0;
   const error = waveErr ?? null;
@@ -717,11 +717,11 @@ export function ForecastPage({ height, theme, stationId }: ForecastPageProps) {
             </View>
           )}
 
-          {/* ── Open-Meteo section ── */}
+          {/* ── Swell / wind-wave split ── */}
           <View style={[styles.modelDivider, { borderColor: theme.accentDim }]} />
           <View style={styles.modelHeader}>
-            <Text style={[styles.modelLabel, { color: theme.accent }]}>OPEN-METEO</Text>
-            <Text style={[styles.modelSub, { color: theme.muted }]}>swell · chop</Text>
+            <Text style={[styles.modelLabel, { color: theme.accent }]}>SWELL SPLIT</Text>
+            <Text style={[styles.modelSub, { color: theme.muted }]}>WW3 · PacIOOS</Text>
           </View>
           <View style={styles.omLegendRow}>
             <View style={styles.legendItem}>
@@ -735,24 +735,24 @@ export function ForecastPage({ height, theme, stationId }: ForecastPageProps) {
           </View>
 
           <SectionLabel text={coords.label} unit="ft" theme={theme} />
-          {omNorthLoading && omNorthFc.length === 0 ? (
+          {splitNorthLoading && splitNorthFc.length === 0 ? (
             <View style={styles.chartLoading}>
               <ActivityIndicator color={theme.accent} size="small" />
             </View>
           ) : (
             <View style={[styles.chartBox, { borderColor: theme.accentDim }]}>
-              <OpenMeteoChart forecast={omNorthFc} width={chartW} height={220} theme={theme} />
+              <SwellSplitChart forecast={splitNorthFc} width={chartW} height={220} theme={theme} />
             </View>
           )}
 
           <SectionLabel text={southCoords.label} unit="ft" theme={theme} />
-          {omSouthLoading && omSouthFc.length === 0 ? (
+          {splitSouthLoading && splitSouthFc.length === 0 ? (
             <View style={styles.chartLoading}>
               <ActivityIndicator color={theme.accent} size="small" />
             </View>
           ) : (
             <View style={[styles.chartBox, { borderColor: theme.accentDim }]}>
-              <OpenMeteoChart forecast={omSouthFc} width={chartW} height={220} theme={theme} />
+              <SwellSplitChart forecast={splitSouthFc} width={chartW} height={220} theme={theme} />
             </View>
           )}
         </ScrollView>
