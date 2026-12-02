@@ -7,7 +7,8 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "postinstall": "patch-package"
+    "postinstall": "patch-package",
+    "swell:library": "node scripts/swell/build-library.ts"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",

@@ -35,3 +35,6 @@ ios/.xcode.env.local
 
 # Claude Code
 .claude/worktrees/
+
+# swell library raw NOAA downloads
+scripts/swell/.cache/
