@@ -1,0 +1,20 @@
+{
+  "buildCommand": "npx expo export --platform web --output-dir web-dist",
+  "outputDirectory": "web-dist",
+  "rewrites": [
+    {
+      "source": "/proxy/ndbc/:path*",
+      "destination": "https://www.ndbc.noaa.gov/:path*"
+    },
+    {
+      "source": "/proxy/coops/:path*",
+      "destination": "https://api.tidesandcurrents.noaa.gov/:path*"
+    },
+    {
+      "source": "/((?!proxy|_expo|assets|favicon).*)",
+      "destination": "/index.html"
+    }
+  ],
+  "installCommand": "npm install --no-package-lock --legacy-peer-deps",
+  "framework": null
+}

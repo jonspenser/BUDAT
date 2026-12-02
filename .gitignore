@@ -39,3 +39,4 @@ ios/.xcode.env.local
 
 # local env (alert server key)
 .env
+web-dist/

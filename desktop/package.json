@@ -1,0 +1,12 @@
+{
+  "name": "budat-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "web": "cd .. && npx expo export --platform web --output-dir desktop/web",
+    "start": "electron .",
+    "package": "npm run web && electron-packager . BUDAT --platform=darwin --arch=arm64 --out=dist --overwrite --icon=icon.icns --ignore='^/dist$' --ignore='^/node_modules/electron-packager'"
+  },
+  "devDependencies": { "electron": "^33.2.0", "@electron/packager": "^18.3.6" }
+}

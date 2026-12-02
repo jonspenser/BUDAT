@@ -1,3 +1,4 @@
+import '../utils/webProxy';
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 import { Stack } from 'expo-router';
