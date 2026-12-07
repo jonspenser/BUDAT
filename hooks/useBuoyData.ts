@@ -177,9 +177,50 @@ function closestSpecRow(rows: SpecRow[], target: Date): SpecRow | null {
   return bestDiff <= SPEC_TOLERANCE_MS ? best : null;
 }
 
+// .swdir gives the mean direction (degT, waves coming FROM) at every
+// frequency bin: "YY MM DD hh mm dir (freq) dir (freq) ...". It is the only
+// realtime source of swell direction in whole degrees.
+interface SwdirRow { ts: number; bins: [number, number][] } // [freqHz, dirDeg]
+
+function parseNOAASwdir(text: string): SwdirRow[] {
+  const rows: SwdirRow[] = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim() || line.startsWith('#')) continue;
+    const c = line.trim().split(/\s+/);
+    if (c.length < 7) continue;
+    const ts = Date.UTC(+c[0], +c[1] - 1, +c[2], +c[3], +c[4]);
+    if (isNaN(ts)) continue;
+    const bins: [number, number][] = [];
+    for (let i = 5; i + 1 < c.length; i += 2) {
+      const dir = parseFloat(c[i]);
+      const freq = parseFloat(c[i + 1].replace(/[()]/g, ''));
+      if (!isNaN(dir) && !isNaN(freq)) bins.push([freq, dir]);
+    }
+    rows.push({ ts, bins });
+  }
+  return rows;
+}
+
+// .swdir and .spec rows for one reading can be stamped up to ~30 min apart.
+const SWDIR_TOLERANCE_MS = 35 * 60 * 1000;
+
+// Direction at the swell's peak period, or null if the buoy didn't report it.
+function exactSwellDir(rows: SwdirRow[], ts: Date, periodS: number): number | null {
+  let best: SwdirRow | null = null;
+  let bestDiff = SWDIR_TOLERANCE_MS + 1;
+  for (const r of rows) {
+    const d = Math.abs(r.ts - ts.getTime());
+    if (d < bestDiff) { best = r; bestDiff = d; }
+  }
+  if (!best || bestDiff > SWDIR_TOLERANCE_MS || best.bins.length === 0) return null;
+  const f = 1 / periodS;
+  const bin = best.bins.reduce((a, b) => (Math.abs(b[0] - f) < Math.abs(a[0] - f) ? b : a));
+  return bin[1] >= 0 && bin[1] < 360 ? Math.round(bin[1]) : null;
+}
+
 const NDBC_BASE = 'https://www.ndbc.noaa.gov/data/realtime2/';
 const REFRESH_MS = 5 * 60 * 1000;
-const cacheKey = (id: string) => `@budat/buoy_cache/v2/${id}`;
+const cacheKey = (id: string) => `@budat/buoy_cache/v3/${id}`;
 
 function hasWaveData(row: BuoyReading): boolean {
   return row.SwH !== null || row.WVHT !== null || row.SwP !== null || row.DPD !== null || row.MWD !== null;
@@ -195,9 +236,14 @@ function displayWaveRows(rows: BuoyReading[]): BuoyReading[] {
 }
 
 export async function fetchBuoyRows(stationId: string): Promise<BuoyReading[]> {
-  const [txtRes, specRes] = await Promise.all([
+  const [txtRes, specRes, swdirRes] = await Promise.all([
     fetch(`${NDBC_BASE}${stationId}.txt`, { cache: 'no-store' }),
     fetch(`${NDBC_BASE}${stationId}.spec`, { cache: 'no-store' }).catch(() => null),
+    // The full file is ~1.4 MB (45 days); the newest ~150 readings fit in 128 KB
+    fetch(`${NDBC_BASE}${stationId}.swdir`, {
+      cache: 'no-store',
+      headers: { Range: 'bytes=0-131071' },
+    }).catch(() => null),
   ]);
 
   if (!txtRes.ok) throw new Error(`HTTP ${txtRes.status}`);
@@ -209,12 +255,17 @@ export async function fetchBuoyRows(stationId: string): Promise<BuoyReading[]> {
   if (specRes?.ok) {
     const specText = await specRes.text();
     const specRows = parseNOAASpecData(specText);
+    let swdirRows: SwdirRow[] = [];
+    if (swdirRes?.ok) {
+      try { swdirRows = parseNOAASwdir(await swdirRes.text()); } catch {}
+    }
     for (const row of rows) {
       const spec = closestSpecRow(specRows, row.timestamp);
       if (spec) {
         row.SwH  = spec.SwH;
         row.SwP  = spec.SwP;
-        row.SwD  = spec.SwD;
+        // .spec only has a 16-point compass word; prefer whole degrees
+        row.SwD  = (spec.SwP !== null ? exactSwellDir(swdirRows, spec.ts, spec.SwP) : null) ?? spec.SwD;
         row.WWH  = spec.WWH;
         if (spec.MWD !== null) row.MWD = spec.MWD;
       }
