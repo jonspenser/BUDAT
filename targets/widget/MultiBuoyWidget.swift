@@ -30,7 +30,7 @@ struct MultiBuoyEntry: TimelineEntry {
 
 /// Downloads all the chosen buoys at the same time.
 private func fetchBuoys(_ selections: [BuoySelection]) async -> [BuoyEntry] {
-    let stations = selections.map { resolvedStation($0) }
+    let stations = selections.map { $0.station }
     let readings: [Int: Reading] = await withTaskGroup(of: (Int, Reading?).self) { group in
         for (index, station) in stations.enumerated() {
             group.addTask { (index, await fetchReading(stationId: station.id)) }

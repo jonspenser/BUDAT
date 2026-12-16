@@ -13,19 +13,18 @@ struct BuoyEntry: TimelineEntry {
 }
 
 enum BuoySelection: String, AppEnum {
-    case priority, nw, ne, hanalei, waimea, pauwela, barbers, hilo, lanai, sw, se
+    case nw, ne, hanalei, waimea, pauwela, barbers, hilo, lanai, sw, se
 
     static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Buoy")
     static var caseDisplayRepresentations: [BuoySelection: DisplayRepresentation] = [
-        .priority: "Default Buoy", .nw: "NW Buoy", .ne: "NE Buoy",
+        .nw: "NW Buoy", .ne: "NE Buoy",
         .hanalei: "Hanalei", .waimea: "Waimea Bay", .pauwela: "Pauwela",
         .barbers: "Barbers Pt", .hilo: "Hilo", .lanai: "Lanai",
         .sw: "SW Buoy", .se: "SE Buoy",
     ]
 
-    var station: (id: String, name: String)? {
+    var station: (id: String, name: String) {
         switch self {
-        case .priority: return nil
         case .nw: return ("51001", "NW BUOY")
         case .ne: return ("51000", "NE BUOY")
         case .hanalei: return ("51208", "HANALEI")
@@ -44,7 +43,7 @@ struct BuoyWidgetConfigurationIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Choose Buoy"
     static var description = IntentDescription("Choose the buoy shown by this widget.")
 
-    @Parameter(title: "Buoy", default: .priority)
+    @Parameter(title: "Buoy", default: .waimea)
     var buoy: BuoySelection
 
     func perform() async throws -> some IntentResult {
@@ -68,7 +67,7 @@ struct Provider: AppIntentTimelineProvider {
     }
 
     private func entry(for configuration: BuoyWidgetConfigurationIntent) async -> BuoyEntry {
-        let station = resolvedStation(configuration.buoy)
+        let station = configuration.buoy.station
         let reading = await fetchReading(stationId: station.0)
         return BuoyEntry(
             date: reading?.date ?? .now,
@@ -78,16 +77,6 @@ struct Provider: AppIntentTimelineProvider {
             direction: reading?.direction
         )
     }
-}
-
-/// The buoy a widget shows for a selection. "Default" uses a station the app shared, else Waimea Bay.
-func resolvedStation(_ selection: BuoySelection) -> (id: String, name: String) {
-    if let station = selection.station { return station }
-    let defaults = UserDefaults(suiteName: appGroup)
-    return (
-        defaults?.string(forKey: "priorityStationId") ?? "51201",
-        defaults?.string(forKey: "priorityStationName") ?? "WAIMEA BAY"
-    )
 }
 
 struct Reading {
@@ -335,7 +324,7 @@ extension View {
 }
 
 struct widget: Widget {
-    let kind = "BUDATPriorityBuoy"
+    let kind = "BUDATBuoy"
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: kind, intent: BuoyWidgetConfigurationIntent.self, provider: Provider()) { entry in

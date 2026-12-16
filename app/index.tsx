@@ -2130,19 +2130,19 @@ export default function HomeScreen() {
             </View>
             <Text style={[styles.settingsLabel, { color: theme.accent }]}>BUOY ALERTS</Text>
             <Text style={[styles.settingsHelp, { color: theme.muted }]}>Select any buoy, then create and customize its alert.</Text>
-            <View style={styles.priorityOptions}>
+            <View style={styles.buoyOptions}>
               {NEARSHORE_STATIONS.map(station => (
                 <TouchableOpacity
                   key={station.id}
                   style={[
-                    styles.priorityOption,
+                    styles.buoyOption,
                     { borderColor: theme.accent },
                     station.id === selectedAlertBuoyId && styles.selectedOption,
                   ]}
                   onPress={() => setSelectedAlertBuoyId(station.id)}
                 >
                   <Text
-                    style={[styles.priorityOptionText, { color: theme.accent }, station.id === selectedAlertBuoyId && styles.selectedOptionText]}
+                    style={[styles.buoyOptionText, { color: theme.accent }, station.id === selectedAlertBuoyId && styles.selectedOptionText]}
                     numberOfLines={1}
                   >
                     {station.name}
@@ -2442,10 +2442,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  priorityCluster: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
   headerTitle: {
     fontSize: 32,
     fontFamily: 'Courier',
@@ -2478,40 +2474,6 @@ const styles = StyleSheet.create({
     height: 32,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  priorityHeader: {
-    width: 118,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  priorityName: {
-    maxWidth: 118,
-    fontFamily: 'Courier',
-    fontWeight: '900',
-    fontSize: 18,
-    lineHeight: 20,
-    letterSpacing: 0.2,
-  },
-  priorityValue: {
-    fontFamily: 'Courier',
-    fontWeight: '900',
-    fontSize: 20,
-    lineHeight: 22,
-    letterSpacing: -0.8,
-  },
-  priorityDirectionRow: {
-    height: 22,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-  },
-  priorityDirectionText: {
-    fontFamily: 'Courier',
-    fontWeight: '800',
-    fontSize: 20,
-    lineHeight: 22,
-    letterSpacing: -0.8,
   },
   sparklineWrap: {
     width: 86,
@@ -2605,8 +2567,8 @@ const styles = StyleSheet.create({
   },
   dayOptionText: { fontFamily: 'Courier', fontWeight: '900', fontSize: 13, letterSpacing: 1.5 },
   settingsSelection: { fontFamily: 'Courier', fontSize: 10, letterSpacing: 1, marginTop: 18, textAlign: 'center' },
-  priorityOptions: { marginTop: 9, flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
-  priorityOption: {
+  buoyOptions: { marginTop: 9, flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
+  buoyOption: {
     width: '48%',
     height: 24,
     borderWidth: 1,
@@ -2615,7 +2577,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 6,
   },
-  priorityOptionText: { fontFamily: 'Courier', fontWeight: '800', fontSize: 11, letterSpacing: 0.5 },
+  buoyOptionText: { fontFamily: 'Courier', fontWeight: '800', fontSize: 11, letterSpacing: 0.5 },
   alertTitleRow: {
     marginTop: 34,
     flexDirection: 'row',

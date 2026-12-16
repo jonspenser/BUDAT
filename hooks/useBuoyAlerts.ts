@@ -36,15 +36,10 @@ export async function loadBuoyAlerts(): Promise<BuoyAlertConfig[]> {
   try {
     const raw = await AsyncStorage.getItem(BUOY_ALERTS_KEY);
     if (raw) return (JSON.parse(raw) as BuoyAlertConfig[]).map(a => ({ ...defaultBuoyAlert(a.stationId), ...a }));
-    // Preserve an existing single-buoy alert during migration.
-    const legacy = await AsyncStorage.getItem('@budat/priority_buoy_alert/v1');
-    if (!legacy) return [];
-    const old = JSON.parse(legacy);
-    return [{ ...defaultBuoyAlert(old.stationId ?? '51205'), ...old }];
+    return [];
   } catch (error) {
     console.error('[buoy-alert] Failed to load stored alert configuration', {
       storageKey: BUOY_ALERTS_KEY,
-      legacyStorageKey: '@budat/priority_buoy_alert/v1',
       error,
     });
     return [];
