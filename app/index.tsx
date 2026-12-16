@@ -2398,7 +2398,7 @@ export default function HomeScreen() {
               },
               {
                 title: 'LOCK SCREEN WIDGETS',
-                body: 'Add BUDAT widgets to your iPhone lock screen or home screen. BUDAT Buoy shows one buoy's height, interval, and direction. BUDAT Buoys shows four buoys at once (medium and large home screen sizes). BUDAT Tide shows the next high and low tide for the tide station selected in the app. Long-press your lock screen or home screen, tap Customize or the + button, and add a BUDAT widget. Touch and hold a buoy widget, then tap Edit Widget to choose its buoys.',
+                body: 'Add BUDAT widgets to your iPhone lock screen or home screen. BUDAT Buoy shows the height, interval, and direction of one buoy. BUDAT Buoys shows four buoys at once (medium and large home screen sizes). BUDAT Tide shows the next high and low tide for the tide station selected in the app. Long-press your lock screen or home screen, tap Customize or the + button, and add a BUDAT widget. Touch and hold a buoy widget, then tap Edit Widget to choose its buoys.',
               },
             ].map(item => (
               <View key={item.title} style={[styles.howToItem, { borderTopColor: theme.accentDim }]}>
