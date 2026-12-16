@@ -23,7 +23,7 @@ BUDAT puts Hawaii's NOAA ocean buoys on one map. Each buoy shows swell height, i
 - Historical playback: scrub back through past swells on the map
 - Buoy alerts: get notified when a buoy reaches your height or interval, or when a swell keeps building
 - Tide alerts for high and low tide levels
-- Lock screen widgets for a live buoy reading without opening the app
+- Lock screen and home screen widgets: a single buoy, four buoys at once, and the next high and low tide
 - Day, night, and automatic appearance
 
 Data comes from NOAA's National Data Buoy Center, NOAA Tides & Currents, and Open-Meteo. BUDAT is for information only and is not a substitute for official marine forecasts or warnings.
@@ -58,7 +58,7 @@ Answer "None" to every content question. The result is 4+.
 >
 > Notifications: Settings → Buoy Alerts lets the user set alert levels per buoy. "Send test alert" sends a sample notification so you can see one without waiting for real swell.
 >
-> Widgets: long-press the lock screen, tap Customize, and add the BUDAT widget.
+> Widgets: long-press the home screen, tap +, and add a BUDAT widget (BUDAT Buoy, BUDAT Buoys, or BUDAT Tide). Touch and hold a buoy widget and tap Edit Widget to choose buoys.
 
 ## Screenshots
 
@@ -71,7 +71,7 @@ Suggested set:
 3. The tide chart
 4. Historical playback on a famous swell day
 5. Buoy alert settings
-6. A lock screen widget
+6. The home screen widgets (four buoys and tide)
 
 ## Release checklist
 

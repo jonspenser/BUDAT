@@ -48,6 +48,7 @@ import { swellFrontLine, swellName, isGroundswell } from '../utils/swells';
 import { useSwellTracker, SOURCE_COORDS } from '../hooks/useSwellTracker';
 import BuoyReadingsPanel from '../components/BuoyReadingsPanel';
 import { PastSwellsPage, FutureSwellsPage } from '../components/SwellPages';
+import { syncWidgetTideStation } from '../utils/widgetSync';
 import HistoricalDateEntry, { HistoricalDate } from '../components/HistoricalDateEntry';
 import TideChart from '../components/TideChart';
 
@@ -1563,6 +1564,10 @@ export default function HomeScreen() {
     }));
   }, [activeStation.name, activeStation.tideStationId, tideAlert.enabled, tideAlertLoaded]);
 
+  useEffect(() => {
+    syncWidgetTideStation(activeStation.tideStationId, activeStation.name);
+  }, [activeStation.tideStationId, activeStation.name]);
+
   // ── Tide data ──
   const [tideOffset, setTideOffset] = useState(0);
   const historicalTideDate = historicalMode && historicalTideMode === 'with-swell' ? historicalQueryDate : null;
@@ -2393,7 +2398,7 @@ export default function HomeScreen() {
               },
               {
                 title: 'LOCK SCREEN WIDGETS',
-                body: 'Add a BUDAT widget to your iPhone lock screen or watch face for a live buoy reading without opening the app. Long-press your lock screen, tap Customize, and add the BUDAT widget. You can choose which buoy each widget tracks.',
+                body: 'Add BUDAT widgets to your iPhone lock screen or home screen. BUDAT Buoy shows one buoy's height, interval, and direction. BUDAT Buoys shows four buoys at once (medium and large home screen sizes). BUDAT Tide shows the next high and low tide for the tide station selected in the app. Long-press your lock screen or home screen, tap Customize or the + button, and add a BUDAT widget. Touch and hold a buoy widget, then tap Edit Widget to choose its buoys.',
               },
             ].map(item => (
               <View key={item.title} style={[styles.howToItem, { borderTopColor: theme.accentDim }]}>

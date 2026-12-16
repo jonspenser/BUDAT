@@ -2,7 +2,7 @@ import SwiftUI
 import WidgetKit
 import AppIntents
 
-private let appGroup = "group.com.budat.app"
+let appGroup = "group.com.budat.app"
 
 struct BuoyEntry: TimelineEntry {
     let date: Date
@@ -17,7 +17,7 @@ enum BuoySelection: String, AppEnum {
 
     static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Buoy")
     static var caseDisplayRepresentations: [BuoySelection: DisplayRepresentation] = [
-        .priority: "Priority Buoy", .nw: "NW Buoy", .ne: "NE Buoy",
+        .priority: "Default Buoy", .nw: "NW Buoy", .ne: "NE Buoy",
         .hanalei: "Hanalei", .waimea: "Waimea Bay", .pauwela: "Pauwela",
         .barbers: "Barbers Pt", .hilo: "Hilo", .lanai: "Lanai",
         .sw: "SW Buoy", .se: "SE Buoy",
@@ -68,11 +68,7 @@ struct Provider: AppIntentTimelineProvider {
     }
 
     private func entry(for configuration: BuoyWidgetConfigurationIntent) async -> BuoyEntry {
-        let defaults = UserDefaults(suiteName: appGroup)
-        let station = configuration.buoy.station ?? (
-            defaults?.string(forKey: "priorityStationId") ?? "51205",
-            defaults?.string(forKey: "priorityStationName") ?? "PAUWELA"
-        )
+        let station = resolvedStation(configuration.buoy)
         let reading = await fetchReading(stationId: station.0)
         return BuoyEntry(
             date: reading?.date ?? .now,
@@ -84,7 +80,17 @@ struct Provider: AppIntentTimelineProvider {
     }
 }
 
-private struct Reading {
+/// The buoy a widget shows for a selection. "Default" uses a station the app shared, else Waimea Bay.
+func resolvedStation(_ selection: BuoySelection) -> (id: String, name: String) {
+    if let station = selection.station { return station }
+    let defaults = UserDefaults(suiteName: appGroup)
+    return (
+        defaults?.string(forKey: "priorityStationId") ?? "51201",
+        defaults?.string(forKey: "priorityStationName") ?? "WAIMEA BAY"
+    )
+}
+
+struct Reading {
     let date: Date?
     let height: Double?
     let period: Double?
@@ -97,41 +103,82 @@ private let compass: [String: Double] = [
     "WSW": 247.5, "W": 270, "WNW": 292.5, "NW": 315, "NNW": 337.5,
 ]
 
-private func fetchReading(stationId: String) async -> Reading? {
-    guard let url = URL(string: "https://www.ndbc.noaa.gov/data/realtime2/\(stationId).spec"),
+/// Newest swell reading for a buoy: the swell summary (.spec) when it has one,
+/// otherwise the plain wave reading (.txt) that nearshore buoys publish.
+func fetchReading(stationId: String) async -> Reading? {
+    if let reading = await fetchSpecReading(stationId: stationId) { return reading }
+    return await fetchStdmetReading(stationId: stationId)
+}
+
+private func fetchText(_ urlString: String) async -> String? {
+    guard let url = URL(string: urlString),
           let (data, response) = try? await URLSession.shared.data(from: url),
-          (response as? HTTPURLResponse)?.statusCode == 200,
-          let text = String(data: data, encoding: .utf8) else { return nil }
-    let lines = text.split(whereSeparator: \.isNewline).map(String.init)
-    guard lines.count > 2 else { return nil }
-    let headers = lines[0].replacingOccurrences(of: "#", with: "").split(whereSeparator: \.isWhitespace).map(String.init)
-    let values = lines[2].split(whereSeparator: \.isWhitespace).map(String.init)
-    guard values.count >= headers.count else { return nil }
-    let row = Dictionary(uniqueKeysWithValues: zip(headers, values))
-    func number(_ key: String) -> Double? {
-        guard let raw = row[key], raw != "MM", let value = Double(raw), value < 90 else { return nil }
-        return value
-    }
+          (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+    return String(data: data, encoding: .utf8)
+}
+
+private func observationDate(_ row: [String: String]) -> Date? {
+    let parts = ["YY", "MM", "DD", "hh", "mm"].compactMap { row[$0].flatMap(Int.init) }
+    guard parts.count == 5 else { return nil }
     var utcCalendar = Calendar(identifier: .gregorian)
     utcCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
-    let observationDate = ["YY", "MM", "DD", "hh", "mm"].compactMap { row[$0].flatMap(Int.init) }
-    let date = observationDate.count == 5
-        ? utcCalendar.date(from: DateComponents(
-            year: observationDate[0] < 100 ? 2000 + observationDate[0] : observationDate[0],
-            month: observationDate[1],
-            day: observationDate[2],
-            hour: observationDate[3],
-            minute: observationDate[4]
-        ))
-        : nil
-    let swellPeriod = number("SwP")
-    // .spec only has a 16-point compass word; .swdir has whole degrees per wave period
-    var direction = row["SwD"].flatMap { compass[$0] }
-    if let period = swellPeriod, period > 0,
-       let exact = await exactDirection(stationId: stationId, date: date, period: period) {
-        direction = exact
+    return utcCalendar.date(from: DateComponents(
+        year: parts[0] < 100 ? 2000 + parts[0] : parts[0],
+        month: parts[1],
+        day: parts[2],
+        hour: parts[3],
+        minute: parts[4]
+    ))
+}
+
+/// The newest rows of an NDBC realtime file, each keyed by its column header.
+private func newestRows(_ text: String, limit: Int = 12) -> [[String: String]] {
+    let lines = text.split(whereSeparator: \.isNewline).map(String.init)
+    guard lines.count > 2 else { return [] }
+    let headers = lines[0].replacingOccurrences(of: "#", with: "").split(whereSeparator: \.isWhitespace).map(String.init)
+    return lines[2..<min(lines.count, 2 + limit)].compactMap { line -> [String: String]? in
+        let values = line.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard values.count >= headers.count else { return nil }
+        return Dictionary(zip(headers, values), uniquingKeysWith: { first, _ in first })
     }
-    return Reading(date: date, height: number("SwH"), period: swellPeriod, direction: direction)
+}
+
+private func fetchSpecReading(stationId: String) async -> Reading? {
+    guard let text = await fetchText("https://www.ndbc.noaa.gov/data/realtime2/\(stationId).spec") else { return nil }
+    for row in newestRows(text) {
+        func number(_ key: String) -> Double? {
+            guard let raw = row[key], raw != "MM", let value = Double(raw), value < 90 else { return nil }
+            return value
+        }
+        // Skip rows where the buoy didn't report a swell
+        guard let height = number("SwH"), let period = number("SwP") else { continue }
+        let date = observationDate(row)
+        // .spec only has a 16-point compass word; .swdir has whole degrees per wave period
+        var direction = row["SwD"].flatMap { compass[$0] }
+        if period > 0, let exact = await exactDirection(stationId: stationId, date: date, period: period) {
+            direction = exact
+        }
+        return Reading(date: date, height: height, period: period, direction: direction)
+    }
+    return nil
+}
+
+private func fetchStdmetReading(stationId: String) async -> Reading? {
+    guard let text = await fetchText("https://www.ndbc.noaa.gov/data/realtime2/\(stationId).txt") else { return nil }
+    for row in newestRows(text) {
+        func number(_ key: String, below limit: Double) -> Double? {
+            guard let raw = row[key], raw != "MM", let value = Double(raw), value < limit else { return nil }
+            return value
+        }
+        guard let height = number("WVHT", below: 90) else { continue }
+        return Reading(
+            date: observationDate(row),
+            height: height,
+            period: number("DPD", below: 90),
+            direction: number("MWD", below: 361)
+        )
+    }
+    return nil
 }
 
 /// Direction (degT, waves coming from) at the swell's peak period, from the buoy's .swdir file.
