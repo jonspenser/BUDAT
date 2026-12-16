@@ -117,14 +117,62 @@ private func fetchReading(stationId: String) async -> Reading? {
     let observationDate = ["YY", "MM", "DD", "hh", "mm"].compactMap { row[$0].flatMap(Int.init) }
     let date = observationDate.count == 5
         ? utcCalendar.date(from: DateComponents(
-            year: 2000 + observationDate[0],
+            year: observationDate[0] < 100 ? 2000 + observationDate[0] : observationDate[0],
             month: observationDate[1],
             day: observationDate[2],
             hour: observationDate[3],
             minute: observationDate[4]
         ))
         : nil
-    return Reading(date: date, height: number("SwH"), period: number("SwP"), direction: row["SwD"].flatMap { compass[$0] })
+    let swellPeriod = number("SwP")
+    // .spec only has a 16-point compass word; .swdir has whole degrees per wave period
+    var direction = row["SwD"].flatMap { compass[$0] }
+    if let period = swellPeriod, period > 0,
+       let exact = await exactDirection(stationId: stationId, date: date, period: period) {
+        direction = exact
+    }
+    return Reading(date: date, height: number("SwH"), period: swellPeriod, direction: direction)
+}
+
+/// Direction (degT, waves coming from) at the swell's peak period, from the buoy's .swdir file.
+private func exactDirection(stationId: String, date: Date?, period: Double) async -> Double? {
+    guard let url = URL(string: "https://www.ndbc.noaa.gov/data/realtime2/\(stationId).swdir") else { return nil }
+    var request = URLRequest(url: url)
+    request.setValue("bytes=0-8191", forHTTPHeaderField: "Range")
+    guard let (data, response) = try? await URLSession.shared.data(for: request),
+          let status = (response as? HTTPURLResponse)?.statusCode, status == 200 || status == 206,
+          let text = String(data: data, encoding: .utf8) else { return nil }
+    var lines = text.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.hasPrefix("#") }
+    // The byte range cuts the last line short
+    if status == 206, !text.hasSuffix("\n") { lines = Array(lines.dropLast()) }
+
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    var best: (diff: TimeInterval, bins: [(freq: Double, dir: Double)])?
+    for line in lines {
+        let c = line.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard c.count >= 7, let y = Int(c[0]), let mo = Int(c[1]), let d = Int(c[2]),
+              let h = Int(c[3]), let mi = Int(c[4]),
+              let rowDate = calendar.date(from: DateComponents(
+                  year: y < 100 ? 2000 + y : y, month: mo, day: d, hour: h, minute: mi)) else { continue }
+        let diff = date.map { abs(rowDate.timeIntervalSince($0)) } ?? 0
+        if let b = best, b.diff <= diff { continue }
+        var bins: [(freq: Double, dir: Double)] = []
+        var i = 5
+        while i + 1 < c.count {
+            if let dir = Double(c[i]),
+               let freq = Double(c[i + 1].trimmingCharacters(in: CharacterSet(charactersIn: "()"))) {
+                bins.append((freq, dir))
+            }
+            i += 2
+        }
+        best = (diff, bins)
+    }
+    guard let found = best, found.diff <= 35 * 60, !found.bins.isEmpty else { return nil }
+    let target = 1 / period
+    guard let bin = found.bins.min(by: { abs($0.freq - target) < abs($1.freq - target) }),
+          bin.dir >= 0, bin.dir < 360 else { return nil }
+    return bin.dir.rounded()
 }
 
 struct BuoyWidgetView: View {
