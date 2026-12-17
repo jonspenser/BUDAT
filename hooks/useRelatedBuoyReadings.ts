@@ -15,6 +15,7 @@
 import { useState, useEffect } from 'react';
 import { SwellRecord } from './useSwellLog';
 import { NEARSHORE_STATIONS } from '../constants/buoys';
+import { parseNOAASwdir, exactSwellDir, SwdirRow } from './useBuoyData';
 
 // ── Which buoys to correlate for each main station ────────────────────────────
 
@@ -60,6 +61,36 @@ export async function fetchSpec(id: string): Promise<string> {
   const text = await res.text();
   specCache[id] = { text, fetchedAt: now };
   return text;
+}
+
+// .spec only gives swell direction as a compass word; .swdir has whole degrees
+// per wave period. Same 30-min cache; the newest ~150 readings fit in 128 KB.
+const swdirCache: Record<string, { rows: SwdirRow[]; fetchedAt: number }> = {};
+
+async function fetchSwdirRows(id: string): Promise<SwdirRow[]> {
+  const now = Date.now();
+  if (swdirCache[id] && now - swdirCache[id].fetchedAt < CACHE_TTL) return swdirCache[id].rows;
+  try {
+    const res = await fetch(`https://www.ndbc.noaa.gov/data/realtime2/${id}.swdir`, {
+      headers: { Range: 'bytes=0-131071' },
+    });
+    const rows = res.ok ? parseNOAASwdir(await res.text()) : [];
+    swdirCache[id] = { rows, fetchedAt: now };
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+/** .spec rows with each reading's exact swell direction (degrees) from .swdir. */
+export async function fetchSpecRows(id: string): Promise<SpecRow[]> {
+  const [text, swdir] = await Promise.all([fetchSpec(id), fetchSwdirRows(id)]);
+  const rows = parseSpec(text);
+  for (const row of rows) {
+    const exact = row.period > 0 ? exactSwellDir(swdir, row.time, row.period) : null;
+    if (exact !== null) row.dirDeg = exact;
+  }
+  return rows;
 }
 
 // ── Parse .spec text into rows ────────────────────────────────────────────────
@@ -200,8 +231,7 @@ export function useRelatedBuoyReadings(rec: SwellRecord): RelatedBuoyState {
 
         const targetTime = new Date(mainTime.getTime() + offsetHours * 3_600_000);
 
-        const text = await fetchSpec(relId);
-        const rows = parseSpec(text);
+        const rows = await fetchSpecRows(relId);
         const row  = closestRow(rows, targetTime);
         if (!row) return null;
 

@@ -36,7 +36,7 @@ function project(src: typeof WAIMEA, hist: BuoyReading[], tMs: number): BuoyRead
   const h = +(r.WVHT * src.gain * wnw).toFixed(2);
   return {
     stationId: '51205', timestamp: new Date(tMs),
-    WVHT: h, SwH: h, SwP: r.DPD ?? r.SwP, SwD: r.MWD ?? r.SwD,
+    WVHT: h, SwH: h, SwP: r.DPD ?? r.SwP, SwD: r.SwD ?? r.MWD,
     WWH: null, WWD: null, MWD: r.MWD ?? r.SwD, DPD: r.DPD ?? r.SwP,
     WDIR: null, WSPD: null, GST: null, ATMP: null, WTMP: null, PRES: null,
     projected: true,

@@ -180,9 +180,9 @@ function closestSpecRow(rows: SpecRow[], target: Date): SpecRow | null {
 // .swdir gives the mean direction (degT, waves coming FROM) at every
 // frequency bin: "YY MM DD hh mm dir (freq) dir (freq) ...". It is the only
 // realtime source of swell direction in whole degrees.
-interface SwdirRow { ts: number; bins: [number, number][] } // [freqHz, dirDeg]
+export interface SwdirRow { ts: number; bins: [number, number][] } // [freqHz, dirDeg]
 
-function parseNOAASwdir(text: string): SwdirRow[] {
+export function parseNOAASwdir(text: string): SwdirRow[] {
   const rows: SwdirRow[] = [];
   for (const line of text.split('\n')) {
     if (!line.trim() || line.startsWith('#')) continue;
@@ -205,7 +205,7 @@ function parseNOAASwdir(text: string): SwdirRow[] {
 const SWDIR_TOLERANCE_MS = 35 * 60 * 1000;
 
 // Direction at the swell's peak period, or null if the buoy didn't report it.
-function exactSwellDir(rows: SwdirRow[], ts: Date, periodS: number): number | null {
+export function exactSwellDir(rows: SwdirRow[], ts: Date, periodS: number): number | null {
   let best: SwdirRow | null = null;
   let bestDiff = SWDIR_TOLERANCE_MS + 1;
   for (const r of rows) {

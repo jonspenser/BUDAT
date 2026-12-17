@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { SwellRecord, OffshoreFingerprint } from './useSwellLog';
-import { fetchSpec, parseSpec, closestRow, swellOffset, DIRECTION_BUOYS, COORDS } from './useRelatedBuoyReadings';
+import { fetchSpecRows, closestRow, swellOffset, DIRECTION_BUOYS, COORDS } from './useRelatedBuoyReadings';
 import { NEARSHORE_STATIONS } from '../constants/buoys';
 import { getCardinalDirection } from '../constants/formatters';
 
@@ -39,8 +39,7 @@ export async function computeFingerprint(rec: SwellRecord): Promise<OffshoreFing
       if (offsetHours >= 0) return; // downstream, skip
 
       const targetTime = new Date(new Date(rec.timestamp).getTime() + offsetHours * 3_600_000);
-      const text = await fetchSpec(offshoreId);
-      const rows = parseSpec(text);
+      const rows = await fetchSpecRows(offshoreId);
       const row = closestRow(rows, targetTime);
       if (!row) return;
 
@@ -76,7 +75,7 @@ export async function checkAndNotify(records: SwellRecord[]): Promise<void> {
 
     for (const fp of rec.offshoreFingerprint) {
       try {
-        const rows = parseSpec(await fetchSpec(fp.stationId));
+        const rows = await fetchSpecRows(fp.stationId);
         if (!rows.length) continue;
         const cur = rows[0];
         const hFt = cur.heightM * 3.28084;
