@@ -52,7 +52,7 @@ interface Props {
   editBuoyId?: string | null;
   buoyLabelOffsets?: Record<string, Partial<Record<MovableBuoyItem, { x: number; y: number }>>>;
   onLabelDrag?: (id: string, offsets: Partial<Record<MovableBuoyItem, { x: number; y: number }>>) => void;
-  tidePick?: { stations: HawaiiStation[]; selectedId: string | null; onSelect: (id: string) => void; onGPS: () => void; onClose: () => void; gpsMode: boolean } | null;
+  tidePick?: { stations: HawaiiStation[]; selectedId: string | null; onSelect: (id: string) => void; onGPS: () => void; onClose: () => void; gpsMode: boolean; locationName?: string | null } | null;
 }
 
 type MovableBuoyItem = 'title' | 'time' | 'swell' | 'degrees' | 'arrows';
@@ -737,7 +737,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
         {tidePick ? (
           <View style={{ position: 'absolute', top: 6, left: 12, right: 12, flexDirection: 'row', justifyContent: 'space-between' }}>
             <Pressable onPress={tidePick.onGPS} style={{ borderWidth: 1, borderColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: tidePick.gpsMode ? theme.accentDim : theme.background }}>
-              <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>CHOOSE LOCATION</Text>
+              <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>{tidePick.locationName ? `◉ ${tidePick.locationName}` : 'CHOOSE LOCATION'}</Text>
             </Pressable>
             <Pressable onPress={pickIsland ? () => setPickIsland(null) : tidePick.onClose} style={{ borderWidth: 1, borderColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: theme.background }}>
               <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>{pickIsland ? '‹ ISLANDS' : 'CLOSE'}</Text>

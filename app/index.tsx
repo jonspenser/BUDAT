@@ -1483,7 +1483,7 @@ export default function HomeScreen() {
     setGPSMode(false);
     AsyncStorage.setItem(GPS_MODE_KEY, '0').catch(() => {});
   }, []);
-  const { station: gpsStation, status: gpsStatus, coords: gpsCoords } = useGPSStation(gpsMode);
+  const { station: gpsStation, status: gpsStatus, coords: gpsCoords, placeName: gpsPlaceName } = useGPSStation(gpsMode);
   const [preciseTide, setPreciseTide] = useState(false);
   const [preciseTideLoaded, setPreciseTideLoaded] = useState(false);
   useEffect(() => {
@@ -1791,6 +1791,7 @@ export default function HomeScreen() {
           stations: HAWAII_STATIONS,
           selectedId: selectedStation.id,
           gpsMode,
+          locationName: gpsMode ? gpsPlaceName : null,
           onSelect: id => {
             chooseStationManually();
             const st = HAWAII_STATIONS.find(x => x.id === id);
@@ -1839,7 +1840,7 @@ export default function HomeScreen() {
         <View style={{ height: WIND_INFO_H, justifyContent: 'center', alignItems: 'center', paddingBottom: 30, paddingTop: 80 }}>
           <WindTideBar
             windData={windData}
-            tideStation={gpsMode && gpsStatus === 'requesting' ? 'LOCATING…' : precisePredictions ? 'MY SPOT' : activeStation.name}
+            tideStation={gpsMode && gpsStatus === 'requesting' ? 'LOCATING…' : precisePredictions ? (gpsPlaceName ?? 'MY LOCATION') : activeStation.name}
             nowTideHeight={nowTideHeight}
             nowTideLabel={nowTideLabel}
             onStationPress={() => setTidePickMode(v => !v)}
