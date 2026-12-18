@@ -1506,6 +1506,15 @@ export default function HomeScreen() {
         prev = { t: floor, lag };
       }
     }
+    // Map labels only say PEAK NOW (peak within about an hour) or PEAKED (seen in the
+    // buoy's own readings). Projected times live on the ▶ UPDATE screen's PEAK CHECK.
+    for (const [id, L] of Object.entries(labels)) {
+      if (L.text === 'PEAK NOW') continue;
+      if (L.kind === 'past' && !L.text.includes('~')) continue;
+      const falling = swellTrend(liveNearshoreHistory[id]) === 'down';
+      if (L.t != null && Math.abs(L.t - now) <= 3600_000 && !falling) { labels[id] = { ...L, text: 'PEAK NOW' }; continue; }
+      delete labels[id];
+    }
     delete labels['51001']; // NW label sits at the top edge; no room for a peak line
     // Offline island buoys only get a (projected) peak when projected readings are on.
     for (const id of ['51208', '51205', '51206']) {
