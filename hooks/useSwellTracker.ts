@@ -4,24 +4,17 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { OFFSHORE_STATIONS } from '../constants/buoys';
 import {
   Swell, TrackerState, LatLon,
-  buoyObservations, forecastObservations, trackSwells, groupSwells, emptyTracker,
-  arrivalAt, angDiff, isGroundswell, OPEN_METEO_SWELL_VARS,
+  buoyObservations, trackSwells, groupSwells, emptyTracker,
+  arrivalAt, isGroundswell,
 } from '../utils/swells';
 
 const STORAGE_KEY = '@budat/swell_tracker/v1';
 const NDBC = 'https://www.ndbc.noaa.gov/data/realtime2/';
-const OPEN_METEO = 'https://marine-api.open-meteo.com/v1/marine';
 const REFRESH_MS = 30 * 60e3;
 // The spectral files are ~1.4 MB (45 days) and newest-first, so only the top is
 // downloaded: ~4 days on a first run, ~1.5 days after that.
 const FIRST_BYTES = 140_000;
 const NEXT_BYTES = 50_000;
-
-/** Open water just off the north and south shores, for forecast swells. */
-export const FORECAST_POINTS: { id: string; label: string; lat: number; lon: number }[] = [
-  { id: 'fcN', label: 'NORTH SHORES', lat: 22.4, lon: -158.4 },
-  { id: 'fcS', label: 'SOUTH SHORES', lat: 20.4, lon: -157.9 },
-];
 
 /** Where arrival times are worked out for. */
 export const ISLANDS: { name: string; at: LatLon }[] = [
@@ -34,10 +27,7 @@ export const ISLANDS: { name: string; at: LatLon }[] = [
 export const SOURCE_COORDS: Record<string, LatLon> = Object.fromEntries(
   OFFSHORE_STATIONS.map(s => [s.id, { lat: s.lat, lon: s.lon }]),
 );
-export const SOURCE_NAMES: Record<string, string> = {
-  ...Object.fromEntries(OFFSHORE_STATIONS.map(s => [s.id, s.name])),
-  ...Object.fromEntries(FORECAST_POINTS.map(p => [p.id, p.label])),
-};
+export const SOURCE_NAMES: Record<string, string> = Object.fromEntries(OFFSHORE_STATIONS.map(s => [s.id, s.name]));
 
 export interface IslandEta { island: string; at: number }
 export interface IncomingSwell { swell: Swell; etas: IslandEta[] }
@@ -65,21 +55,6 @@ async function loadBuoyObs(state: TrackerState) {
   return results.flat();
 }
 
-async function loadForecastSwells(): Promise<Swell[]> {
-  const vars = OPEN_METEO_SWELL_VARS.flatMap(v => [`${v}_height`, `${v}_period`, `${v}_direction`]).join(',');
-  const obs = (await Promise.all(FORECAST_POINTS.map(async p => {
-    const url = `${OPEN_METEO}?latitude=${p.lat}&longitude=${p.lon}&hourly=${vars}&past_days=1&forecast_days=7&timezone=GMT`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
-    if (json.error) throw new Error(json.reason ?? 'Open-Meteo error');
-    return forecastObservations(p.id, json.hourly ?? {});
-  }))).flat();
-  const end = Math.max(0, ...obs.map(o => o.t));
-  // Every confirmed forecast track counts, including ones that end mid-forecast.
-  return groupSwells(trackSwells(emptyTracker(), obs, end).tracks);
-}
-
 /** When a buoy-seen swell's leading edge reaches Maui (may already be past). */
 export function mauiArrival(s: Swell): number | null {
   const origin = SOURCE_COORDS[s.originId];
@@ -102,12 +77,10 @@ export function upcomingEtas(s: Swell, nowMs: number): IslandEta[] {
 
 /**
  * Finds every swell in the water from the offshore buoys' full spectra, keeps
- * the list (and its history) on the phone, and adds forecast swells that no
- * buoy has seen yet.
+ * the list (and its history) on the phone.
  */
 export function useSwellTracker() {
   const [state, setState] = useState<TrackerState | null>(null);
-  const [forecast, setForecast] = useState<Swell[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -125,14 +98,10 @@ export function useSwellTracker() {
         try { base = saved ? JSON.parse(saved) : null; } catch { base = null; }
         if (!base?.tracks) base = emptyTracker();
       }
-      const [obs, fc] = await Promise.all([
-        loadBuoyObs(base),
-        loadForecastSwells().catch(() => null),
-      ]);
+      const obs = await loadBuoyObs(base);
       const next = trackSwells(base, obs, Date.now());
       stateRef.current = next;
       setState(next);
-      if (fc) setForecast(fc);
       setError(obs.length === 0 && !next.tracks.length ? 'No buoy spectra available' : null);
       AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
     } catch (e: any) {
@@ -160,14 +129,5 @@ export function useSwellTracker() {
     .map(swell => ({ swell, etas: upcomingEtas(swell, now) }))
     .filter(x => x.etas.length > 0)
     .sort((a, b) => a.etas[0].at - b.etas[0].at);
-  // Forecast swells that arrive later, last a while, and aren't one the buoys
-  // already see (a similar swell starting days from now is a new one).
-  const forecastOnly = forecast
-    .filter(f => f.firstSeen > now + 3 * 3600e3)
-    .filter(f => f.lastSeen - f.firstSeen >= 6 * 3600e3)
-    .filter(f => f.firstSeen > now + 24 * 3600e3
-      || !active.some(a => angDiff(a.dir, f.dir) <= 30 && Math.abs(a.tpMax - f.tpMax) <= 2.5))
-    .sort((a, b) => a.firstSeen - b.firstSeen);
-
-  return { active, past, incoming, forecast: forecastOnly, now, loading, error, refresh };
+  return { active, past, incoming, now, loading, error, refresh };
 }

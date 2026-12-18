@@ -10,9 +10,8 @@ BUDAT downloads public ocean data directly from:
 
 - NOAA National Data Buoy Center (ndbc.noaa.gov)
 - NOAA Tides & Currents (tidesandcurrents.noaa.gov)
-- Open-Meteo marine forecasts (open-meteo.com)
 
-These requests ask only for public buoy, tide, and forecast data. Like any website, these services can see your device's IP address when your phone contacts them. Their own privacy policies apply.
+These requests ask only for public buoy and tide data. Like any website, these services can see your device's IP address when your phone contacts them. Their own privacy policies apply.
 
 ## Location
 

@@ -14,10 +14,6 @@
 		92C9ECC9324B47C08F2C0FC7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5C53FD99A34D8D08C5C8BC77 /* PrivacyInfo.xcprivacy */; };
 		BB2F792D24A3F905000567C9 /* Expo.plist in Resources */ = {isa = PBXBuildFile; fileRef = BB2F792C24A3F905000567C9 /* Expo.plist */; };
 		F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748412D0307B40044C1D9 /* AppDelegate.swift */; };
-		WM00000000000000000004AA /* WindMeterBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = WM00000000000000000001AA /* WindMeterBridge.m */; };
-		WM00000000000000000005AA /* WindMeterController.swift in Sources */ = {isa = PBXBuildFile; fileRef = WM00000000000000000002AA /* WindMeterController.swift */; };
-		WM00000000000000000006AA /* WindMeterModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = WM00000000000000000003AA /* WindMeterModule.swift */; };
-		WM00000000000000000007AA /* WindCore in Frameworks */ = {isa = PBXBuildFile; productRef = WM00000000000000000009AA /* WindCore */; };
 		XX12B55A1EDABF083C3B51XX /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = XX470101BAEB8E0BBC8B0DXX /* WidgetKit.framework */; };
 		XX1A6800511A685AB346D2XX /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = XXA12889081EB894481655XX /* AppIntents.framework */; };
 		XX3C562DEF346B45594832XX /* ActivityKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = XXCAF23C3FC41F82140FA1XX /* ActivityKit.framework */; };
@@ -63,9 +59,6 @@
 		F11748412D0307B40044C1D9 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = BUDAT/AppDelegate.swift; sourceTree = "<group>"; };
 		F11748442D0722820044C1D9 /* BUDAT-Bridging-Header.h */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.h; name = "BUDAT-Bridging-Header.h"; path = "BUDAT/BUDAT-Bridging-Header.h"; sourceTree = "<group>"; };
 		FACF852F689394C422A57559 /* Pods-BUDAT.release.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-BUDAT.release.xcconfig"; path = "Target Support Files/Pods-BUDAT/Pods-BUDAT.release.xcconfig"; sourceTree = "<group>"; };
-		WM00000000000000000001AA /* WindMeterBridge.m */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.c.objc; name = WindMeterBridge.m; path = BUDAT/WindMeterBridge.m; sourceTree = "<group>"; };
-		WM00000000000000000002AA /* WindMeterController.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = WindMeterController.swift; path = BUDAT/WindMeterController.swift; sourceTree = "<group>"; };
-		WM00000000000000000003AA /* WindMeterModule.swift */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = WindMeterModule.swift; path = BUDAT/WindMeterModule.swift; sourceTree = "<group>"; };
 		XX470101BAEB8E0BBC8B0DXX /* WidgetKit.framework */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = undefined; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		XX4DFF38D47332D6BF0183XX /* SwiftUI.framework */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = undefined; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		XXA12889081EB894481655XX /* AppIntents.framework */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = undefined; lastKnownFileType = wrapper.framework; name = AppIntents.framework; path = System/Library/Frameworks/AppIntents.framework; sourceTree = SDKROOT; };
@@ -105,7 +98,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				035C0D0C8893E3C6D137E1BC /* libPods-BUDAT.a in Frameworks */,
-				WM00000000000000000007AA /* WindCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -135,9 +127,6 @@
 			isa = PBXGroup;
 			children = (
 				F11748412D0307B40044C1D9 /* AppDelegate.swift */,
-				WM00000000000000000001AA /* WindMeterBridge.m */,
-				WM00000000000000000002AA /* WindMeterController.swift */,
-				WM00000000000000000003AA /* WindMeterModule.swift */,
 				F11748442D0722820044C1D9 /* BUDAT-Bridging-Header.h */,
 				BB2F792B24A3F905000567C9 /* Supporting */,
 				13B07FB51A68108700A75B9A /* Images.xcassets */,
@@ -251,9 +240,6 @@
 				XX8A940D9382559A25329EXX /* PBXTargetDependency */,
 			);
 			name = BUDAT;
-			packageProductDependencies = (
-				WM00000000000000000009AA /* WindCore */,
-			);
 			productName = BUDAT;
 			productReference = 13B07F961A680F5B00A75B9A /* BUDAT.app */;
 			productType = "com.apple.product-type.application";
@@ -308,9 +294,6 @@
 				Base,
 			);
 			mainGroup = 83CBB9F61A601CBA00E9B192;
-			packageReferences = (
-				WM00000000000000000008AA /* XCLocalSwiftPackageReference "WindCore" */,
-			);
 			productRefGroup = 83CBBA001A601CBA00E9B192 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -478,9 +461,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */,
-				WM00000000000000000004AA /* WindMeterBridge.m in Sources */,
-				WM00000000000000000005AA /* WindMeterController.swift in Sources */,
-				WM00000000000000000006AA /* WindMeterModule.swift in Sources */,
 				1A998D6C54BCFE23E5A5CFCD /* ExpoModulesProvider.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -821,21 +801,6 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
-
-/* Begin XCLocalSwiftPackageReference section */
-		WM00000000000000000008AA /* XCLocalSwiftPackageReference "WindCore" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = ../WindCore;
-		};
-/* End XCLocalSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-		WM00000000000000000009AA /* WindCore */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = WM00000000000000000008AA /* XCLocalSwiftPackageReference "WindCore" */;
-			productName = WindCore;
-		};
-/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 83CBB9F71A601CBA00E9B192 /* Project object */;
 }

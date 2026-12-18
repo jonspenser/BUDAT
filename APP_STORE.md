@@ -26,7 +26,7 @@ BUDAT puts Hawaii's NOAA ocean buoys on one map. Each buoy shows swell height, i
 - Lock screen and home screen widgets: a single buoy, four buoys at once, and the next high and low tide
 - Day, night, and automatic appearance
 
-Data comes from NOAA's National Data Buoy Center, NOAA Tides & Currents, and Open-Meteo. BUDAT is for information only and is not a substitute for official marine forecasts or warnings.
+Data comes from NOAA's National Data Buoy Center and NOAA Tides & Currents. BUDAT is for information only and is not a substitute for official marine forecasts or warnings.
 
 **Keywords** (100 characters max):
 surf,buoy,swell,hawaii,waves,tide,noaa,ocean,maui,oahu,kauai,north shore,surf alert,swell alert
@@ -91,7 +91,3 @@ Needs you:
 - [ ] Take screenshots
 - [ ] Fill in the listing in App Store Connect from this file
 - [ ] Submit: `npx eas-cli submit --platform ios --profile production`, then press "Add for Review" in App Store Connect
-
-## Open questions
-
-- **Open-Meteo.** The swell tracker's incoming-swell forecast uses Open-Meteo, whose free API is for non-commercial use. That's fine while BUDAT is free with no ads. If you ever charge, either pay for Open-Meteo or switch the tracker to PacIOOS, like the old forecast page.
