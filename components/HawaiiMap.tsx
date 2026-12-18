@@ -58,7 +58,7 @@ interface Props {
   nearshoreHistory?: Record<string, BuoyReading[]>;
   homeIsland?: IslandId;
   /** Short peak label per buoy id, e.g. "PEAK ~4 PM" or "PEAKED 5 AM". */
-  peakTimes?: Record<string, string>;
+  peakTimes?: Record<string, { text: string; t: number | null }>;
   tidePick?: { stations: HawaiiStation[]; selectedId: string | null; onSelect: (id: string) => void; onGPS: () => void; onClose: () => void; gpsMode: boolean; locationName?: string | null; island?: string | null } | null;
 }
 
@@ -430,12 +430,13 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     const pStr = offline ? '' : formatPeriod(sourcePeriod ?? null);
     const ts   = offline || isHistorical ? '' : `${d!.projected ? 'EST ' : ''}${formatHawaiiTime(d!.timestamp)}`;
     const extras: ExtraLine[] = [];
-    if (ts) {
-      const tr = swellTrend(nearshoreHistory?.[station.id]);
-      if (tr) extras.push({ kind: 'trend', text: '', color: tr === 'flat' ? null : TREND_COLORS[tr], trend: tr });
-    }
-    const peak = !isHistorical ? peakTimes?.[station.id] : undefined;
-    if (peak) extras.push({ kind: 'peak', text: d?.projected && !peak.includes('~') ? peak.replace('PEAK', 'PEAK ~') : peak, color: null, trend: null });
+    const tr = ts ? swellTrend(nearshoreHistory?.[station.id]) : null;
+    if (tr) extras.push({ kind: 'trend', text: '', color: tr === 'flat' ? null : TREND_COLORS[tr], trend: tr });
+    // The buoy's own readings win: if it's still rising, its peak can't be behind it.
+    const pk = !isHistorical ? peakTimes?.[station.id] : undefined;
+    let peak = pk?.text;
+    if (pk && tr === 'up' && (pk.text.startsWith('PEAKED') || (pk.t != null && pk.t <= Date.now() + 30 * 60_000))) peak = 'PEAK SOON';
+    if (peak) extras.push({ kind: 'peak', text: d?.projected && peak.startsWith('PEAK ') && !peak.includes('~') && peak !== 'PEAK SOON' ? peak.replace('PEAK ', 'PEAK ~') : peak, color: null, trend: null });
     const dir = offline ? null : (sourceDirection ?? null);
     const travelDeg = dir !== null ? (dir + 180) % 360 : null;
     const dirLabel = dir !== null ? `${Math.round(dir)}°` : '';

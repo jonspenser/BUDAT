@@ -437,8 +437,8 @@ export function peakLabels(
   rowsByStation: Record<string, BuoyReading[] | undefined>,
   islands: Island[],
   now: number = Date.now(),
-): Record<string, string> {
-  const out: Record<string, string> = {};
+): Record<string, { text: string; t: number | null }> {
+  const out: Record<string, { text: string; t: number | null }> = {};
   const label = (g: PeakGuess): string | null => {
     switch (g.kind) {
       case 'past': return `PEAKED ${shortClock(g.t, now)}`;
@@ -460,7 +460,10 @@ export function peakLabels(
   else if (nwPeak) waimea = { kind: 'at', t: nwPeak.t + leadH * HOUR };
   else if (nwTrend === 'building') waimea = { kind: 'notBefore', t: now + leadH * HOUR };
 
-  const set = (id: string, g: PeakGuess) => { const l = label(g); if (l) out[id] = l; };
+  const set = (id: string, g: PeakGuess) => {
+    const l = label(g);
+    if (l) out[id] = { text: l, t: g.kind === 'none' || g.kind === 'building' ? null : g.t };
+  };
   if (nwPeak) set(NW_BUOY, { kind: 'past', t: nwPeak.t });
   set(WAIMEA, waimea);
   for (const isl of islands) {

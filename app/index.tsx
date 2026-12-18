@@ -971,7 +971,7 @@ interface BuoyGridProps {
   onLabelDrag?: (id: string, offsets: Partial<Record<'title' | 'time' | 'swell' | 'degrees' | 'arrows', { x: number; y: number }>>) => void;
   tidePick?: React.ComponentProps<typeof HawaiiMap>['tidePick'];
   homeIsland?: IslandId;
-  peakTimes?: Record<string, string>;
+  peakTimes?: Record<string, { text: string; t: number | null }>;
 }
 
 const BuoyGrid = React.memo(function BuoyGrid({
