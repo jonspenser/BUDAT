@@ -36,6 +36,7 @@ export default function RootLayout() {
         <StatusBar style={mode === 'night' || (mode === 'auto' && theme.background === '#0a0000') ? 'light' : 'dark'} backgroundColor={theme.background} />
         <Stack screenOptions={{ headerShown: false }}>
           <Stack.Screen name="index" />
+          <Stack.Screen name="update" options={{ gestureEnabled: true, gestureDirection: 'horizontal' }} />
         </Stack>
       </SwellLogProvider>
     </GestureHandlerRootView>

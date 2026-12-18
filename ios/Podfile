@@ -68,6 +68,14 @@ target 'BUDAT' do
       patched = content.gsub('#  define FMT_USE_CONSTEVAL 1', '#  define FMT_USE_CONSTEVAL 0')
       File.write(fmt_base, patched) if patched != content
     end
+    # Newer Xcode refuses pod targets (e.g. resource bundles) below iOS 15.
+    installer.pods_project.targets.each do |t|
+      t.build_configurations.each do |bc|
+        if bc.build_settings['IPHONEOS_DEPLOYMENT_TARGET'].to_f < 15.1
+          bc.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.1'
+        end
+      end
+    end
   end
 end
 

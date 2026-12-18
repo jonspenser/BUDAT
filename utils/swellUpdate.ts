@@ -1,0 +1,322 @@
+// Builds the spoken/written swell update from live NDBC buoy rows.
+// Pure logic: no React Native imports, so it can be tested with plain Node.
+//
+// Timing and size offsets come from Jon's swell database (~/SwellData/swells.db),
+// auto-detected north swells Jan 2024 – Dec 2026:
+//   NW buoy (51001) peak → Waimea (51201) peak, by sector:
+//     N 4.0 h (n=6), NNW 7.9 h (n=12), NW 9.1 h (n=38), WNW 11.5 h (n=4)
+//     Waimea peak height ≈ 0.75–0.80 × NW buoy peak
+//   Hanalei (51208) vs Waimea, same swells (n=20): peaks ~2 h earlier, ~1.15× height
+//   Pauwela (51205) vs Waimea, same swells (n=19): peaks ~4.4 h later, ~1.0× height
+//   Hilo (51206) vs Waimea: lead from 51001 ~18 h vs 9 h → ~9 h later, ~0.85× height
+//   Molokai has no north-shore buoy: timing interpolated between Waimea and Pauwela (~3 h later)
+
+import type { BuoyReading } from '../hooks/useBuoyData';
+import type { Island, IslandId } from '../constants/islands';
+
+export const NW_BUOY = '51001';
+export const NW_BUOY_BACKUP = '51101';
+export const WAIMEA = '51201';
+
+const M_TO_FT = 3.28084;
+const HOUR = 3600_000;
+const STALE_MS = 3 * HOUR;
+
+/** Island buoy relative to Waimea: hours later (negative = earlier) and height ratio. */
+const FROM_WAIMEA: Record<IslandId, { lagH: number; ratio: number | null }> = {
+  kauai:     { lagH: -2,  ratio: 1.15 },
+  oahu:      { lagH: 0,   ratio: 1 },
+  molokai:   { lagH: 3,   ratio: null },
+  maui:      { lagH: 4.4, ratio: 1.02 },
+  bigisland: { lagH: 9,   ratio: 0.85 },
+};
+
+const NW_TO_WAIMEA_H: Record<string, number> = { N: 4, NNW: 8, NW: 9, WNW: 11.5 };
+
+// ── Readings helpers ─────────────────────────────────────────────────────────
+
+interface Point { t: number; ft: number; period: number | null; dir: number | null }
+
+function toPoints(rows: BuoyReading[] | undefined): Point[] {
+  if (!rows) return [];
+  return rows
+    .map(r => {
+      const m = r.SwH ?? r.WVHT;
+      return m == null ? null : {
+        t: r.timestamp.getTime(),
+        ft: m * M_TO_FT,
+        period: r.SwP ?? r.DPD,
+        dir: r.MWD ?? r.SwD,
+      };
+    })
+    .filter((p): p is Point => p !== null)
+    .sort((a, b) => a.t - b.t); // oldest first
+}
+
+function isFresh(pts: Point[], now: number): boolean {
+  return pts.length > 0 && now - pts[pts.length - 1].t <= STALE_MS;
+}
+
+function mean(xs: number[]): number | null {
+  return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+}
+
+/** Reading at (or just before) time t, averaged over ±45 min to smooth noise. */
+function readingAt(pts: Point[], t: number): Point | null {
+  const near = pts.filter(p => Math.abs(p.t - t) <= 0.75 * HOUR);
+  if (!near.length) return null;
+  const ft = mean(near.map(p => p.ft))!;
+  const periods = near.map(p => p.period).filter((x): x is number => x != null);
+  const dirs = near.map(p => p.dir).filter((x): x is number => x != null);
+  return { t, ft, period: periods.length ? mean(periods) : null, dir: dirs.length ? dirs[dirs.length - 1] : null };
+}
+
+export type Trend = 'building' | 'holding' | 'dropping';
+
+function trendOf(pts: Point[], now: number): Trend | null {
+  const last = pts.length ? pts[pts.length - 1].t : now;
+  const recent = mean(pts.filter(p => p.t > last - 3 * HOUR).map(p => p.ft));
+  const prior = mean(pts.filter(p => p.t <= last - 3 * HOUR && p.t > last - 6 * HOUR).map(p => p.ft));
+  if (recent == null || prior == null || prior <= 0) return null;
+  const change = (recent - prior) / prior;
+  if (change > 0.07) return 'building';
+  if (change < -0.07) return 'dropping';
+  return 'holding';
+}
+
+/** Hourly-smoothed peak in the last 30 h, only if the buoy is clearly past it. */
+function pastPeak(pts: Point[]): { t: number; ft: number } | null {
+  if (pts.length < 6) return null;
+  const last = pts[pts.length - 1].t;
+  const smooth: { t: number; ft: number }[] = [];
+  for (let t = last - 30 * HOUR; t <= last; t += HOUR) {
+    const w = pts.filter(p => Math.abs(p.t - t) <= 1.5 * HOUR).map(p => p.ft);
+    if (w.length) smooth.push({ t, ft: mean(w)! });
+  }
+  if (smooth.length < 6) return null;
+  let max = smooth[0];
+  for (const s of smooth) if (s.ft > max.ft) max = s;
+  const nowFt = smooth[smooth.length - 1].ft;
+  const atStartEdge = max.t <= smooth[0].t + 2 * HOUR;
+  if (atStartEdge) return null;
+  if (last - max.t >= 2 * HOUR && nowFt <= max.ft * 0.9) return max;
+  return null;
+}
+
+function sector16(deg: number | null): string {
+  if (deg == null) return 'NW';
+  const names = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+  return names[Math.round(((deg % 360) + 360) % 360 / 22.5) % 16];
+}
+
+const SECTOR_WORDS: Record<string, string> = {
+  N: 'north', NNE: 'north-northeast', NE: 'northeast', ENE: 'east-northeast', E: 'east',
+  ESE: 'east-southeast', SE: 'southeast', SSE: 'south-southeast', S: 'south',
+  SSW: 'south-southwest', SW: 'southwest', WSW: 'west-southwest', W: 'west',
+  WNW: 'west-northwest', NW: 'northwest', NNW: 'north-northwest',
+};
+
+// ── Time words (Hawaii time, UTC−10, no DST) ─────────────────────────────────
+
+function hst(t: number): Date { return new Date(t - 10 * HOUR); } // read with getUTC*
+
+function clock(t: number): string {
+  const d = hst(t + 30 * 60_000); // round to nearest hour
+  const h = d.getUTCHours();
+  if (h === 0) return 'midnight';
+  if (h === 12) return 'noon';
+  return `${h % 12} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+function clockExact(t: number): string {
+  const d = hst(t);
+  const h = d.getUTCHours(), m = d.getUTCMinutes();
+  return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+export function when(t: number, now: number): string {
+  const day = (x: number) => Math.floor((x - 10 * HOUR) / (24 * HOUR));
+  const diff = day(t + 30 * 60_000) - day(now);
+  const h = hst(t + 30 * 60_000).getUTCHours();
+  const c = clock(t);
+  if (c === 'midnight') return diff <= 0 ? 'around midnight tonight' : diff === 1 ? 'around midnight tomorrow night' : 'around midnight';
+  if (diff === 0) return h >= 18 ? `around ${c} tonight` : h < 12 ? `around ${c} this morning` : `around ${c} this afternoon`;
+  if (diff === 1) return h >= 18 ? `around ${c} tomorrow night` : h < 12 ? `around ${c} tomorrow morning` : `around ${c} tomorrow afternoon`;
+  if (diff === -1) return `around ${c} yesterday`;
+  const wd = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][hst(t).getUTCDay()];
+  return `around ${c} ${wd}`;
+}
+
+// ── Building the update ──────────────────────────────────────────────────────
+
+const ft1 = (x: number) => `${x.toFixed(1)} feet`;
+const sec = (x: number | null) => (x == null ? '' : ` at ${Math.round(x)} seconds`);
+const from = (d: number | null) => (d == null ? '' : ` from the ${SECTOR_WORDS[sector16(d)]}`);
+
+function readingLine(name: string, p: Point, trend: Trend | null): string {
+  const tr = trend ? `, and ${trend}` : '';
+  return `${name} buoy is ${ft1(p.ft)}${sec(p.period)}${from(p.dir)}${tr}.`;
+}
+
+type PeakGuess =
+  | { kind: 'past'; t: number }            // already peaked at that time
+  | { kind: 'at'; t: number }              // expected peak time
+  | { kind: 'notBefore'; t: number }       // still building upstream; no earlier than
+  | { kind: 'building' }                   // building, no timing yet
+  | { kind: 'none' };
+
+function peakPhrase(where: string, g: PeakGuess, now: number): string | null {
+  switch (g.kind) {
+    case 'past': return `${where} peaked ${when(g.t, now)} and is coming down.`;
+    case 'at':
+      if (g.t < now - HOUR) return `${where} should have peaked ${when(g.t, now)} and be starting to drop.`;
+      if (g.t <= now + HOUR) return `${where} should be peaking right about now.`;
+      return `${where} should peak ${when(g.t, now)}.`;
+    case 'notBefore': return `${where} won't peak before ${when(g.t, now).replace('around ', 'about ')}.`;
+    case 'building': return `${where} is still building, so the peak is still ahead.`;
+    default: return null;
+  }
+}
+
+function shift(g: PeakGuess, hours: number): PeakGuess {
+  if (g.kind === 'past' || g.kind === 'at') return { kind: 'at', t: g.t + hours * HOUR };
+  if (g.kind === 'notBefore') return { kind: 'notBefore', t: g.t + hours * HOUR };
+  return g;
+}
+
+export interface SwellUpdate {
+  island: IslandId;
+  generatedAt: Date;
+  title: string;
+  text: string;        // the full update, also what gets read aloud
+  estimated: boolean;  // true when an offline buoy was estimated from Waimea
+}
+
+export function buildSwellUpdate(
+  island: Island,
+  rowsByStation: Record<string, BuoyReading[] | undefined>,
+  nowDate: Date = new Date(),
+): SwellUpdate {
+  const now = nowDate.getTime();
+  let nwId = NW_BUOY;
+  let nw = toPoints(rowsByStation[NW_BUOY]);
+  if (!isFresh(nw, now)) { nwId = NW_BUOY_BACKUP; nw = toPoints(rowsByStation[NW_BUOY_BACKUP]); }
+  const wm = toPoints(rowsByStation[WAIMEA]);
+  const nwOk = isFresh(nw, now);
+  const wmOk = isFresh(wm, now);
+
+  const lines: string[] = [];
+  const title = `${island.name} swell update, ${clockExact(now)}`;
+  lines.push(`${title}.`);
+
+  // Current readings
+  const nwNow = nwOk ? readingAt(nw, nw[nw.length - 1].t) : null;
+  const wmNow = wmOk ? readingAt(wm, wm[wm.length - 1].t) : null;
+  if (nwNow) lines.push(readingLine('The northwest', nwNow, trendOf(nw, now)));
+  else lines.push('The northwest buoy is offline right now.');
+  if (wmNow) lines.push(readingLine('The Waimea', wmNow, trendOf(wm, now)));
+  else lines.push('The Waimea buoy is offline right now.');
+
+  // Island's own buoy (Oahu's is Waimea, already covered)
+  let estimated = false;
+  const rel = FROM_WAIMEA[island.id];
+  if (island.buoyId && island.buoyId !== WAIMEA) {
+    const own = toPoints(rowsByStation[island.buoyId]);
+    if (isFresh(own, now)) {
+      lines.push(readingLine(`The ${island.buoyName}`, readingAt(own, own[own.length - 1].t)!, trendOf(own, now)));
+    } else if (island.id === 'kauai' && (wmOk || nwOk)) {
+      // Hanalei sits between the two: it sees the NW buoy's swell ~7 h later at
+      // ~0.85×, and runs ~2 h ahead of Waimea at ~1.15×. Blend whatever is up.
+      const fromNw = nwOk ? readingAt(nw, now - 7 * HOUR) : null;
+      const fromWm = wmNow;
+      const ests = [fromNw && fromNw.ft * 0.85, fromWm && fromWm.ft * 1.15].filter((x): x is number => x != null);
+      const period = fromNw?.period ?? fromWm?.period ?? null;
+      const basis = fromNw && fromWm ? 'the northwest and Waimea buoys' : fromNw ? 'the northwest buoy' : 'the Waimea buoy';
+      estimated = true;
+      lines.push(
+        `The Hanalei buoy is offline, but based on ${basis}, ` +
+        `we estimate it's reading about ${ft1(mean(ests)!)}${sec(period)} right now.`,
+      );
+    } else if (wmOk && rel.ratio != null) {
+      // Work backwards from Waimea: the island sees what Waimea saw lagH hours ago.
+      const lagMs = Math.max(0, rel.lagH) * HOUR;
+      const src = readingAt(wm, now - lagMs) ?? wmNow!;
+      estimated = true;
+      lines.push(
+        `The ${island.buoyName} buoy is offline, but based on the Waimea buoy, ` +
+        `we estimate it's reading about ${ft1(src.ft * rel.ratio)}${sec(src.period)} right now.`,
+      );
+    } else {
+      lines.push(`The ${island.buoyName} buoy is offline right now.`);
+    }
+  } else if (!island.buoyId) {
+    lines.push(`There's no buoy off ${island.name}'s north shore, so its timing is estimated from Waimea.`);
+  }
+
+  // Quiet check
+  const biggest = Math.max(nwNow?.ft ?? 0, wmNow?.ft ?? 0);
+  if (nwNow || wmNow) {
+    if (biggest < 4) {
+      lines.push("There's no real north swell in the water right now.");
+      return { island: island.id, generatedAt: nowDate, title, text: lines.join(' '), estimated };
+    }
+  }
+
+  // Peak timing at Waimea
+  const nwDir = nwNow?.dir ?? wmNow?.dir ?? null;
+  const leadH = NW_TO_WAIMEA_H[sector16(nwDir)] ?? 9;
+  let waimea: PeakGuess = { kind: 'none' };
+  const wmPeak = wmOk ? pastPeak(wm) : null;
+  const nwPeak = nwOk ? pastPeak(nw) : null;
+  const nwTrend = nwOk ? trendOf(nw, now) : null;
+  const wmTrend = wmOk ? trendOf(wm, now) : null;
+  if (wmPeak) waimea = { kind: 'past', t: wmPeak.t };
+  else if (nwPeak) waimea = { kind: 'at', t: nwPeak.t + leadH * HOUR };
+  else if (nwTrend === 'building') waimea = { kind: 'notBefore', t: now + leadH * HOUR };
+  else if (wmTrend === 'building') waimea = { kind: 'building' };
+
+  if (nwPeak && !wmPeak) {
+    lines.push(`The northwest buoy peaked ${when(nwPeak.t, now)}, and swells from the ${SECTOR_WORDS[sector16(nwDir)]} usually take about ${Math.round(leadH)} hours to reach Waimea.`);
+  } else if (waimea.kind === 'notBefore') {
+    lines.push(`The northwest buoy is still climbing, and it runs about ${Math.round(leadH)} hours ahead of Waimea.`);
+  }
+
+  const out: string[] = [];
+  const wmPhrase = peakPhrase('Waimea', waimea, now);
+  if (wmPhrase) out.push(wmPhrase);
+
+  if (island.id !== 'oahu') {
+    let isl: PeakGuess;
+    const own = island.buoyId ? toPoints(rowsByStation[island.buoyId]) : [];
+    const ownPeak = isFresh(own, now) ? pastPeak(own) : null;
+    if (ownPeak) isl = { kind: 'past', t: ownPeak.t };
+    else isl = shift(waimea, rel.lagH);
+    const where = island.id === 'kauai' ? 'Hanalei' : island.id === 'bigisland' ? 'The Hilo side of the Big Island' : `${island.name}'s north shore`;
+    const p = peakPhrase(where, isl, now);
+    if (p) out.push(p);
+  }
+
+  if (out.length) lines.push(...out);
+  else lines.push("The swell is steady, with no clear peak showing on the buoys yet.");
+
+  return { island: island.id, generatedAt: nowDate, title, text: lines.join(' '), estimated };
+}
+
+/** Stations the update needs for a given island. */
+export function stationsFor(island: Island): string[] {
+  const ids = [NW_BUOY, NW_BUOY_BACKUP, WAIMEA];
+  if (island.buoyId && !ids.includes(island.buoyId)) ids.push(island.buoyId);
+  return ids;
+}
+
+// ── Arrival-time helpers for the map (added for the map's island arrival line) ──
+
+/** Measured hours from Waimea's peak to the island's (negative = island sees it first). */
+export function islandLagFromWaimeaH(id: IslandId): number {
+  return FROM_WAIMEA[id].lagH;
+}
+
+/** Measured hours from the NW buoy (51001) to Waimea, by swell direction sector. */
+export function nwToWaimeaH(dirDeg: number | null): number {
+  return NW_TO_WAIMEA_H[sector16(dirDeg)] ?? 9;
+}

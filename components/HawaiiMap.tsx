@@ -11,6 +11,8 @@ import { ISLAND_PATHS, ISLAND_REF_W } from '../constants/islandPaths';
 import { BuoyReading } from '../hooks/useBuoyData';
 import { formatHeight, formatPeriod, formatHawaiiTime, isOffline } from '../constants/formatters';
 import { Theme } from '../constants/colors';
+import { IslandId, islandById, DEFAULT_ISLAND } from '../constants/islands';
+import { islandLagFromWaimeaH, nwToWaimeaH } from '../utils/swellUpdate';
 import { Box, LabelGroup, Nudge, outsideArea, overlapArea, resolveOverlaps, segmentBoxes, textBox } from '../utils/labelLayout';
 
 // Reference image natural dimensions (island paths are traced in this space)
@@ -53,6 +55,8 @@ interface Props {
   editBuoyId?: string | null;
   buoyLabelOffsets?: Record<string, Partial<Record<MovableBuoyItem, { x: number; y: number }>>>;
   onLabelDrag?: (id: string, offsets: Partial<Record<MovableBuoyItem, { x: number; y: number }>>) => void;
+  nearshoreHistory?: Record<string, BuoyReading[]>;
+  homeIsland?: IslandId;
   tidePick?: { stations: HawaiiStation[]; selectedId: string | null; onSelect: (id: string) => void; onGPS: () => void; onClose: () => void; gpsMode: boolean; locationName?: string | null; island?: string | null } | null;
 }
 
@@ -72,6 +76,69 @@ interface ViewTransform {
   tx: number;
   ty: number;
 }
+
+// ── Waimea extras: arrival time at the user's island + swell trends ──────────
+// Arrival uses measured buoy-to-buoy peak lags from Jon's swell database
+// (utils/swellUpdate.ts). Islands downstream of Waimea: Waimea reading + lag.
+// Oahu and Kauai: NW buoy (51001) reading + NW→Waimea lag for the sector + lag.
+// Only for north-quadrant swell (WNW through NNE), which the lags were measured on.
+const HOUR_MS = 3600_000;
+function isNorthSwell(dir: number | null | undefined): dir is number {
+  if (dir == null) return false;
+  const d = ((dir % 360) + 360) % 360;
+  return d >= 280 || d <= 30;
+}
+function islandArrival(
+  island: IslandId, waimea: BuoyReading | null | undefined, nw: BuoyReading | null | undefined,
+): { ms: number; viaNW: boolean } | null {
+  const lag = islandLagFromWaimeaH(island);
+  if (lag > 0) {
+    if (!waimea || isOffline(waimea.timestamp) || !isNorthSwell(waimea.SwD ?? waimea.MWD)) return null;
+    return { ms: waimea.timestamp.getTime() + lag * HOUR_MS, viaNW: false };
+  }
+  if (!nw || isOffline(nw.timestamp)) return null;
+  const dir = nw.SwD ?? nw.MWD;
+  if (!isNorthSwell(dir)) return null;
+  return { ms: nw.timestamp.getTime() + (nwToWaimeaH(dir) + lag) * HOUR_MS, viaNW: true };
+}
+
+// Trends on two time scales, since height wobbles set to set:
+//  3H: mean of the last 3 h vs the 3 h before. 24H: least-squares slope over 24 h.
+type Trend = 'up' | 'down' | 'flat';
+const TREND_COLORS = { up: '#22c55e', down: '#ff9500' };
+const TREND_WORD: Record<Trend, string> = { up: 'RISING', down: 'DROPPING', flat: 'STEADY' };
+const avg = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+function heightPts(rows: BuoyReading[] | undefined) {
+  return (rows ?? [])
+    .map(r => ({ t: r.timestamp.getTime(), h: r.SwH ?? r.WVHT }))
+    .filter((p): p is { t: number; h: number } => p.h != null && !isNaN(p.t));
+}
+function classify(diff: number, base: number, minAbs: number, minRel: number): Trend {
+  return Math.abs(diff) >= minAbs && base > 0 && Math.abs(diff) / base >= minRel ? (diff > 0 ? 'up' : 'down') : 'flat';
+}
+function shortTrend(rows: BuoyReading[] | undefined): Trend | null {
+  const pts = heightPts(rows);
+  if (pts.length < 4) return null;
+  const latest = Math.max(...pts.map(p => p.t));
+  const recent = pts.filter(p => p.t > latest - 3 * HOUR_MS).map(p => p.h);
+  const prior = pts.filter(p => p.t <= latest - 3 * HOUR_MS && p.t > latest - 6 * HOUR_MS).map(p => p.h);
+  if (recent.length < 2 || prior.length < 2) return null;
+  return classify(avg(recent) - avg(prior), avg(prior), 0.1, 0.08);
+}
+function longTrend(rows: BuoyReading[] | undefined): Trend | null {
+  const all = heightPts(rows);
+  if (all.length < 8) return null;
+  const latest = Math.max(...all.map(p => p.t));
+  const pts = all.filter(p => p.t > latest - 24 * HOUR_MS);
+  if (pts.length < 8) return null;
+  const xs = pts.map(p => (p.t - latest) / HOUR_MS), ys = pts.map(p => p.h);
+  const mx = avg(xs), my = avg(ys);
+  let num = 0, den = 0;
+  for (let i = 0; i < xs.length; i++) { num += (xs[i] - mx) * (ys[i] - my); den += (xs[i] - mx) ** 2; }
+  if (den === 0) return null;
+  return classify((num / den) * 24, my, 0.15, 0.10);
+}
+type ExtraLine = { text: string; color: string | null; bold: boolean; trend: Trend | null; isTime: boolean };
 
 function arrowPoints(cx: number, cy: number, len: number, wid: number, travelDeg: number): string {
   const r = len / 2;
@@ -93,7 +160,7 @@ function arrowPoints(cx: number, cy: number, len: number, wid: number, travelDeg
   return pts.map(([px, py]) => `${cx + px * cos - py * sin},${cy + px * sin + py * cos}`).join(' ');
 }
 
-function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swellFronts = [], displayOptions = { title: true, time: true, swell: true, degrees: true, arrows: true, dataSource: 'swell' }, onBuoyPress, onBuoyLongPress, onBuoyTripleTap, onSwipeUp, onSwipeDown, onSwipeLeft, onSwipeRight, isHistorical, historicalLoading, editBuoyId = null, buoyLabelOffsets = {}, onLabelDrag, tidePick = null }: Props) {
+function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swellFronts = [], displayOptions = { title: true, time: true, swell: true, degrees: true, arrows: true, dataSource: 'swell' }, onBuoyPress, onBuoyLongPress, onBuoyTripleTap, onSwipeUp, onSwipeDown, onSwipeLeft, onSwipeRight, isHistorical, historicalLoading, editBuoyId = null, buoyLabelOffsets = {}, onLabelDrag, tidePick = null, nearshoreHistory, homeIsland = DEFAULT_ISLAND }: Props) {
   const { lonMin, lonMax, latMin, latMax } = MAP_BOUNDS;
 
   // Zoom/pan happens inside the SVG (vector re-render) so everything stays
@@ -374,6 +441,18 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
       : formatHeight(sourceHeight ?? null);
     const pStr = offline ? '' : formatPeriod(sourcePeriod ?? null);
     const ts   = offline || isHistorical ? '' : formatHawaiiTime(d!.timestamp);
+    const extras: ExtraLine[] = [];
+    if (station.id === '51201' && ts && !d?.projected) {
+      const isl = islandById(homeIsland);
+      const eta = isl ? islandArrival(isl.id, d, nearshoreData['51001']) : null;
+      if (isl && eta && displayOptions.time) {
+        extras.push({ text: `${isl.name.toUpperCase()} ${formatHawaiiTime(new Date(eta.ms))}${eta.viaNW ? ' ·NW' : ''}`, color: null, bold: true, trend: null, isTime: true });
+      }
+      const lt = longTrend(nearshoreHistory?.[station.id]);
+      const st = shortTrend(nearshoreHistory?.[station.id]);
+      if (lt) extras.push({ text: `24H ${TREND_WORD[lt]}`, color: lt === 'flat' ? null : TREND_COLORS[lt], bold: true, trend: lt, isTime: false });
+      if (st) extras.push({ text: `3H ${TREND_WORD[st]}`, color: st === 'flat' ? null : TREND_COLORS[st], bold: false, trend: st, isTime: false });
+    }
     const dir = offline ? null : (sourceDirection ?? null);
     const travelDeg = dir !== null ? (dir + 180) % 360 : null;
     const dirLabel = dir !== null ? `${Math.round(dir)}°` : '';
@@ -433,7 +512,20 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
       labelAnchor = 'middle';
     }
 
-    const allYs = [nameY, dataY, tsY, degY, arrowCY - arrowLen / 2, arrowCY + arrowLen / 2, y];
+    // Extra Waimea lines go directly under the time. When the time sits above the
+    // name (timeTop), lift the time to make room so nothing overlaps the name.
+    const extraGap = 11 * zs;
+    let extraYs: number[] = [];
+    if (extras.length) {
+      if (station.timeTop && !station.labelSide) {
+        const lastY = nameY - sp; // where the time used to sit
+        extraYs = extras.map((_, i) => lastY - (extras.length - 1 - i) * extraGap);
+        tsY = extraYs[0] - extraGap;
+      } else {
+        extraYs = extras.map((_, i) => tsY + (i + 1) * extraGap);
+      }
+    }
+    const allYs = [nameY, dataY, tsY, degY, arrowCY - arrowLen / 2, arrowCY + arrowLen / 2, y, ...extraYs];
     const minY = Math.min(...allYs) - 4;
     const maxY = Math.max(...allYs) + 4;
     const labelW = Math.max(station.name.length * fName, `${hStr} ${pStr}`.length * fData) * 0.6 + 8;
@@ -472,11 +564,12 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     if (displayOptions.title) movable.push(off(textBox(labelX, nameY, titleText, fName, labelAnchor), 'title'));
     if (displayOptions.swell) movable.push(off(textBox(labelX, dataY, swellText, fData, labelAnchor), 'swell'));
     if (displayOptions.time && ts) movable.push(off(textBox(timeX, tsY, ts, fTs, timeAnchor), 'time'));
+    extras.forEach((e, i) => movable.push(off(textBox(timeX, extraYs[i], e.text, fTs + 1, timeAnchor), 'time')));
 
     return {
       station, x, y, d, dirLabel, ts, fName, fData, fTs, fDeg, degY, nameY, dataY, tsY, labelX, labelAnchor,
       minY, maxY, labelMinX, hitX, hitW, degX, degAnchor, timeX, timeAnchor, titleText, swellText,
-      showArrow, arrowPts, itemOffset, fixed, movable, degree,
+      showArrow, arrowPts, itemOffset, fixed, movable, degree, extras, extraYs,
     };
   };
   type StationLayout = ReturnType<typeof layoutStation>;
@@ -485,7 +578,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     const {
       station, x, y, dirLabel, ts, fName, fData, fTs, fDeg, degY, nameY, dataY, tsY, labelX, labelAnchor,
       minY, maxY, labelMinX, hitX, hitW, degX, degAnchor, timeX, timeAnchor, titleText, swellText,
-      showArrow, arrowPts, itemOffset,
+      showArrow, arrowPts, itemOffset, extras, extraYs,
     } = L;
     const isEditing = editBuoyId === station.id;
     const at = (key: MovableBuoyItem) => `translate(${itemOffset(key).x + nudge.dx},${itemOffset(key).y + nudge.dy})`;
@@ -534,6 +627,23 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
           {displayOptions.title ? <SvgText transform={at('title')} x={labelX} y={nameY} fontSize={fName} fontFamily="Courier" fontWeight="bold" fill={theme.accent} textAnchor={labelAnchor}>{titleText}</SvgText> : null}
           {displayOptions.swell ? <SvgText transform={at('swell')} x={labelX} y={dataY} fontSize={fData} fontFamily="Courier" fill={theme.accent} textAnchor={labelAnchor}>{swellText}</SvgText> : null}
           {displayOptions.time ? <SvgText transform={at('time')} x={timeX} y={tsY} fontSize={fTs} fontFamily="Courier" fill={theme.muted} textAnchor={timeAnchor}>{ts}</SvgText> : null}
+          {extras.map((e, i) => {
+            const fx = fTs + 1;
+            const color = e.color ?? (e.isTime ? theme.accent : theme.muted);
+            const ty = extraYs[i];
+            const w = e.text.length * fx * 0.6;
+            const left = timeAnchor === 'middle' ? timeX - w / 2 : timeAnchor === 'end' ? timeX - w : timeX;
+            const tx = left - 6, cy = ty - fx * 0.35;
+            const tri = e.trend === 'up' ? `${tx},${cy - 4} ${tx + 4},${cy + 3} ${tx - 4},${cy + 3}`
+              : e.trend === 'down' ? `${tx},${cy + 4} ${tx + 4},${cy - 3} ${tx - 4},${cy - 3}`
+              : e.trend === 'flat' ? `${tx - 4},${cy - 1} ${tx + 4},${cy - 1} ${tx + 4},${cy + 1} ${tx - 4},${cy + 1}` : null;
+            return (
+              <G key={e.text} transform={at('time')}>
+                {tri ? <Polygon points={tri} fill={color} /> : null}
+                <SvgText x={timeX} y={ty} fontSize={fx} fontFamily="Courier" fontWeight={e.bold ? 'bold' : 'normal'} fill={color} textAnchor={timeAnchor}>{e.text}</SvgText>
+              </G>
+            );
+          })}
           {isEditing && (
             <Rect
               x={labelMinX - 3}

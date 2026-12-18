@@ -45,6 +45,9 @@ import { useSelectedStation } from '../hooks/useSelectedStation';
 import { useGPSStation } from '../hooks/useGPSStation';
 import { blendAt, predictHiLo, hawaiiToday } from '../utils/preciseTide';
 import HawaiiMap, { BuoyDisplayOptions } from '../components/HawaiiMap';
+import { router } from 'expo-router';
+import { ISLANDS, IslandId } from '../constants/islands';
+import { useHomeIsland } from '../hooks/useHomeIsland';
 import BuoyReadingsPanel from '../components/BuoyReadingsPanel';
 import { syncWidgetTideStation } from '../utils/widgetSync';
 import HistoricalDateEntry, { HistoricalDate } from '../components/HistoricalDateEntry';
@@ -964,6 +967,7 @@ interface BuoyGridProps {
   buoyLabelOffsets?: Record<string, Partial<Record<'title' | 'time' | 'swell' | 'degrees' | 'arrows', { x: number; y: number }>>>;
   onLabelDrag?: (id: string, offsets: Partial<Record<'title' | 'time' | 'swell' | 'degrees' | 'arrows', { x: number; y: number }>>) => void;
   tidePick?: React.ComponentProps<typeof HawaiiMap>['tidePick'];
+  homeIsland?: IslandId;
 }
 
 const BuoyGrid = React.memo(function BuoyGrid({
@@ -1000,6 +1004,7 @@ const BuoyGrid = React.memo(function BuoyGrid({
   buoyLabelOffsets,
   onLabelDrag,
   tidePick,
+  homeIsland,
 }: BuoyGridProps) {
   const { SCREEN_W } = useScreen();
   const [mapH, setMapH] = useState(300);
@@ -1096,6 +1101,8 @@ const BuoyGrid = React.memo(function BuoyGrid({
           buoyLabelOffsets={buoyLabelOffsets}
           onLabelDrag={onLabelDrag}
           tidePick={tidePick}
+          nearshoreHistory={nearshoreHistory}
+          homeIsland={homeIsland}
         />
         {controlsOpen && (
           <View style={historicalStyles.watermarkWrap} pointerEvents="none">
@@ -1324,6 +1331,7 @@ export default function HomeScreen() {
   const [historicalDays, setHistoricalDays] = useState(2);
   const [historicalTideMode, setHistoricalTideMode] = useState<'with-swell' | 'separate'>('with-swell');
   const [settingsVisible, setSettingsVisible] = useState(false);
+  const { island: homeIsland, selectIsland, needsChoice: needsIslandChoice } = useHomeIsland();
   const [howToVisible, setHowToVisible] = useState(false);
   const [buoyAlerts, setBuoyAlerts] = useState<BuoyAlertConfig[]>([]);
   const [selectedAlertBuoyId, setSelectedAlertBuoyId] = useState(NEARSHORE_STATIONS[0].id);
@@ -1789,6 +1797,7 @@ export default function HomeScreen() {
         editBuoyId={editBuoyId}
         buoyLabelOffsets={buoyLabelOffsets}
         onLabelDrag={handleLabelDrag}
+        homeIsland={homeIsland}
         tidePick={tidePickMode ? {
           stations: HAWAII_STATIONS,
           selectedId: selectedStation.id,
@@ -1890,13 +1899,24 @@ export default function HomeScreen() {
             {!historicalMode && <Text style={[styles.headerSubtitle, { color: theme.muted }]}>NOAA Buoy Data</Text>}
             {historicalMode && <Text style={[styles.headerSubtitle, { color: theme.muted }]}>HISTORICAL</Text>}
           </View>
-          <TouchableOpacity
-            style={styles.gearButton}
-            onPress={() => setSettingsVisible(true)}
-            accessibilityLabel="Settings"
-          >
-            <GearIcon size={20} color={theme.accent} />
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <TouchableOpacity
+              style={{ alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 }}
+              onPress={() => router.push('/update')}
+              accessibilityLabel="Swell update"
+              hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+            >
+              <Text style={{ color: theme.accent, fontSize: 15, fontWeight: '800', lineHeight: 16 }}>▶</Text>
+              <Text style={{ color: theme.accent, fontSize: 8, fontWeight: '800', letterSpacing: 0.5 }}>UPDATE</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.gearButton}
+              onPress={() => setSettingsVisible(true)}
+              accessibilityLabel="Settings"
+            >
+              <GearIcon size={20} color={theme.accent} />
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
 
@@ -1932,6 +1952,27 @@ export default function HomeScreen() {
         )}
       </View>
 
+      {/* First-launch island picker */}
+      <Modal visible={needsIslandChoice} transparent animationType="fade" onRequestClose={() => selectIsland(homeIsland)}>
+        <View style={styles.islandPickBackdrop}>
+          <View style={[styles.islandPickCard, { backgroundColor: theme.background, borderColor: theme.accent }]}>
+            <Text style={[styles.settingsLabel, { color: theme.accent, textAlign: 'center' }]}>WHICH ISLAND ARE YOU ON?</Text>
+            <Text style={[styles.settingsHelp, { color: theme.muted, textAlign: 'center' }]}>
+              BUDAT will show when swell reaches your island. You can change this later in Settings.
+            </Text>
+            {ISLANDS.map(isl => (
+              <TouchableOpacity
+                key={isl.id}
+                style={[styles.islandPickOption, { borderColor: theme.accent }]}
+                onPress={() => selectIsland(isl.id)}
+              >
+                <Text style={[styles.islandPickText, { color: theme.accent }]}>{isl.name.toUpperCase()}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+      </Modal>
+
       <Modal visible={settingsVisible} animationType="slide" presentationStyle="fullScreen" onRequestClose={() => setSettingsVisible(false)}>
         <SafeAreaView style={[styles.settingsScreen, { backgroundColor: theme.background }]}>
           <View style={[styles.settingsHeader, { borderBottomColor: theme.accent }]}>
@@ -1950,6 +1991,23 @@ export default function HomeScreen() {
             >
               <Text style={[styles.howToButtonText, { color: theme.accent }]}>HOW TO USE BUDAT</Text>
             </TouchableOpacity>
+
+            <Text style={[styles.settingsLabel, { color: theme.accent }]}>MY ISLAND</Text>
+            <Text style={[styles.settingsHelp, { color: theme.muted }]}>The map shows when the swell reaches this island, under the Waimea Bay time. The swell update uses it too.</Text>
+            <View style={styles.islandRow}>
+              {ISLANDS.map(isl => (
+                <TouchableOpacity
+                  key={isl.id}
+                  style={[styles.islandChip, { borderColor: theme.accent }, isl.id === homeIsland && { backgroundColor: theme.accent }]}
+                  onPress={() => selectIsland(isl.id)}
+                >
+                  <Text style={[styles.islandChipText, { color: isl.id === homeIsland ? theme.background : theme.accent }]} numberOfLines={1}>
+                    {isl.name.toUpperCase()}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <View style={{ height: 24 }} />
 
             {/* ── MAP DISPLAY — flip-switch row ── */}
             <View style={[styles.consolePanel, { borderColor: theme.accentDim }]}>
@@ -2467,6 +2525,13 @@ const styles = StyleSheet.create({
   settingsDoneText: { fontFamily: 'Courier', fontWeight: '800', fontSize: 11 },
   settingsBody: { paddingHorizontal: 16, paddingVertical: 12 },
   settingsLabel: { fontFamily: 'Courier', fontWeight: '900', fontSize: 14, letterSpacing: 1.5 },
+  islandRow: { marginTop: 14, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  islandChip: { borderWidth: 1.5, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8 },
+  islandChipText: { fontFamily: 'Courier', fontWeight: '800', fontSize: 11, letterSpacing: 0.5 },
+  islandPickBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', padding: 28 },
+  islandPickCard: { borderWidth: 2, borderRadius: 10, padding: 22, gap: 10 },
+  islandPickOption: { borderWidth: 2, borderRadius: 6, paddingVertical: 12, marginTop: 4 },
+  islandPickText: { fontFamily: 'Courier', fontWeight: '800', fontSize: 15, letterSpacing: 0.5, textAlign: 'center' },
   settingsHelp: { fontFamily: 'Courier', fontSize: 11, lineHeight: 17, marginTop: 8 },
   dayOptions: { marginTop: 11, gap: 5 },
   dayOption: {

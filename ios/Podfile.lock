@@ -84,6 +84,8 @@ PODS:
     - ReactCommon/turbomodule/core
     - SocketRocket
     - Yoga
+  - ExpoSpeech (14.0.8):
+    - ExpoModulesCore
   - EXTaskManager (14.0.9):
     - ExpoModulesCore
     - UMAppLoader
@@ -2424,6 +2426,7 @@ DEPENDENCIES:
   - ExpoLinking (from `../node_modules/expo-linking/ios`)
   - ExpoLocation (from `../node_modules/expo-location/ios`)
   - ExpoModulesCore (from `../node_modules/expo-modules-core`)
+  - ExpoSpeech (from `../node_modules/expo-speech/ios`)
   - EXTaskManager (from `../node_modules/expo-task-manager/ios`)
   - "ExtensionStorage (from `../node_modules/@bacons/apple-targets/ios`)"
   - fast_float (from `../node_modules/react-native/third-party-podspecs/fast_float.podspec`)
@@ -2539,6 +2542,8 @@ EXTERNAL SOURCES:
     :path: "../node_modules/expo-location/ios"
   ExpoModulesCore:
     :path: "../node_modules/expo-modules-core"
+  ExpoSpeech:
+    :path: "../node_modules/expo-speech/ios"
   EXTaskManager:
     :path: "../node_modules/expo-task-manager/ios"
   ExtensionStorage:
@@ -2711,6 +2716,7 @@ SPEC CHECKSUMS:
   ExpoLinking: 2ef632ad5013e3f1568fae9408d56ab9af5efc55
   ExpoLocation: d5b61cb4970fa982e39ca94246a206a0c3b812ca
   ExpoModulesCore: c2d64fb1683b13a077a497666a86c3911242d546
+  ExpoSpeech: d22b56570ccfab5a27112dc9691f1ac83537de26
   EXTaskManager: 6f1a66e4c8cc6df6e24c3d90928704bc3013eae5
   ExtensionStorage: b1b89518395d9d556e00a1b1f299172e49be3dbe
   fast_float: b32c788ed9c6a8c584d114d0047beda9664e7cc6
@@ -2790,6 +2796,6 @@ SPEC CHECKSUMS:
   UMAppLoader: 145337733539f9af9b3dd97eeaa7f3bd97cacb23
   Yoga: 728df40394d49f3f471688747cf558158b3a3bd1
 
-PODFILE CHECKSUM: 0e0eea38f235842093b4dcdea109ea7122cdebae
+PODFILE CHECKSUM: 9fe3190140c5a2a2d6255a9e73ec9be1ec161745
 
 COCOAPODS: 1.16.2
