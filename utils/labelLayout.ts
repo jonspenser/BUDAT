@@ -46,14 +46,14 @@ export function shift(b: Box, n: Nudge): Box {
   return { x0: b.x0 + n.dx, y0: b.y0 + n.dy, x1: b.x1 + n.dx, y1: b.y1 + n.dy };
 }
 
-function overlapArea(a: Box, b: Box, gap: number): number {
+export function overlapArea(a: Box, b: Box, gap: number): number {
   const w = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) + gap;
   const h = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) + gap;
   return w > 0 && h > 0 ? w * h : 0;
 }
 
 /** Area of `b` that falls outside `bounds`. */
-function outsideArea(b: Box, bounds: Box): number {
+export function outsideArea(b: Box, bounds: Box): number {
   const area = (b.x1 - b.x0) * (b.y1 - b.y0);
   const w = Math.max(0, Math.min(b.x1, bounds.x1) - Math.max(b.x0, bounds.x0));
   const h = Math.max(0, Math.min(b.y1, bounds.y1) - Math.max(b.y0, bounds.y0));

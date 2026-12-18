@@ -4,28 +4,32 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { G, Polygon, Circle, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { MAP_BOUNDS, NearshoreStation } from '../constants/buoys';
 import { LatLon } from '../utils/swells';
-import { snapToCoast } from '../utils/snapToCoast';
+import { islandRing, landRings, pointInRing, snapToCoast } from '../utils/snapToCoast';
 import { HawaiiStation } from '../constants/hawaiiStations';
 import { ISLAND_PATHS, ISLAND_REF_W } from '../constants/islandPaths';
 import { BuoyReading } from '../hooks/useBuoyData';
 import { formatHeight, formatPeriod, formatHawaiiTime, isOffline } from '../constants/formatters';
 import { Theme } from '../constants/colors';
-import { Box, LabelGroup, Nudge, resolveOverlaps, segmentBoxes, textBox } from '../utils/labelLayout';
+import { Box, LabelGroup, Nudge, outsideArea, overlapArea, resolveOverlaps, segmentBoxes, textBox } from '../utils/labelLayout';
 
 // Reference image natural dimensions (island paths are traced in this space)
 const IMG_W = 1500;
 const IMG_H = 2100;
 
 const MAX_ZOOM = 5;
+// The tide picker zooms further so a single island fills the map.
+const PICK_MAX_ZOOM = 12;
 
 // Tide-pick labels: [dx, dy] from the dot to the label anchor, plus text anchor.
 // Hand-placed so crowded Maui stations fan out into open water.
-const PICK_LABEL: Record<string, [number, number, 'start' | 'middle' | 'end']> = {
-  nawiliwili: [4, 22, 'middle'], waianae: [-14, -16, 'end'], honolulu: [0, 24, 'middle'],
-  lahaina: [-18, -20, 'end'], lanai: [-18, 16, 'end'], kahului: [-8, -36, 'middle'],
-  hana: [14, 4, 'start'], kihei: [6, 30, 'middle'],
-  kawaihae: [14, -6, 'start'], kona: [-14, 6, 'end'], hilo: [14, 5, 'start'],
-};
+// Islands offered in the tide picker, with their extent (lon/lat).
+const PICK_ISLANDS: { name: string; label: string; labelLeft?: boolean; lonMin: number; lonMax: number; latMin: number; latMax: number }[] = [
+  { name: 'KAUAI',  label: 'KAUAI',      lonMin: -159.80, lonMax: -159.29, latMin: 21.87, latMax: 22.24 },
+  { name: 'OAHU',   label: 'OAHU',       lonMin: -158.29, lonMax: -157.64, latMin: 21.25, latMax: 21.72 },
+  { name: 'LANAI',  label: 'LANAI', labelLeft: true,     lonMin: -157.07, lonMax: -156.80, latMin: 20.72, latMax: 20.93 },
+  { name: 'MAUI',   label: 'MAUI',       lonMin: -156.70, lonMax: -155.98, latMin: 20.57, latMax: 21.04 },
+  { name: 'HAWAII', label: 'BIG ISLAND', lonMin: -156.07, lonMax: -154.80, latMin: 18.90, latMax: 20.28 },
+];
 
 interface Props {
   width: number;
@@ -135,15 +139,80 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
   };
 
   const picking = !!tidePick;
-  const [previewId, setPreviewId] = useState<string | null>(null);
-  useEffect(() => { if (!picking) setPreviewId(null); }, [picking]);
+  // An island's box in base (zoom 1) map coordinates, from its drawn coastline,
+  // so labels and zoom follow the art rather than lon/lat.
+  const islandBase = (name: string) => {
+    const ring = islandRing(name);
+    if (ring.length) {
+      const xs = ring.map(p => offX + (p[0] / IMG_W) * mapW), ys = ring.map(p => offY + (p[1] / IMG_H) * mapH);
+      return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+    }
+    const isl = PICK_ISLANDS.find(i => i.name === name)!;
+    const [x0, y0] = projectBase(isl.lonMin, isl.latMax);
+    const [x1, y1] = projectBase(isl.lonMax, isl.latMin);
+    return { x0, y0, x1, y1 };
+  };
+  // Tide picker: first the whole chain (tap an island), then that island
+  // zoomed in with its stations named.
+  const [pickIsland, setPickIsland] = useState<string | null>(null);
+  useEffect(() => { if (!picking) setPickIsland(null); }, [picking]);
+  // Water level now at each station on the chosen island: measured at real
+  // gauges, NOAA's prediction (between its highs and lows) elsewhere.
+  const [gaugeNow, setGaugeNow] = useState<Record<string, { ft: number; time: string } | null>>({});
+  useEffect(() => {
+    if (!tidePick || !pickIsland) return;
+    let cancelled = false;
+    const api = 'https://api.tidesandcurrents.noaa.gov/api/prod/datagetter';
+    const ymd = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    const set = (id: string, v: { ft: number; time: string } | null) => { if (!cancelled) setGaugeNow(prev => ({ ...prev, [id]: v })); };
+    tidePick.stations.filter(st => st.island === pickIsland).forEach(st => {
+      if (st.predicted) {
+        const now = new Date();
+        const a = new Date(now.getTime() - 86_400_000), b = new Date(now.getTime() + 86_400_000);
+        fetch(`${api}?product=predictions&begin_date=${ymd(a)}&end_date=${ymd(b)}&station=${st.tideStationId}&datum=MLLW&units=english&time_zone=lst_ldt&interval=hilo&format=json&application=budat`)
+          .then(r => r.json())
+          .then(j => {
+            const ev = (j?.predictions ?? []).map((p: any) => ({ t: new Date(String(p.t).replace(' ', 'T')).getTime(), v: parseFloat(p.v) }))
+              .filter((p: any) => isFinite(p.t) && isFinite(p.v));
+            const t = now.getTime();
+            const i = ev.findIndex((p: any) => p.t > t);
+            if (i <= 0) { set(st.id, null); return; }
+            // Tides between a high and a low follow a half cosine.
+            const p0 = ev[i - 1], p1 = ev[i];
+            const u = (t - p0.t) / (p1.t - p0.t);
+            const ft = p0.v + (p1.v - p0.v) * (1 - Math.cos(Math.PI * u)) / 2;
+            set(st.id, { ft, time: `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}` });
+          })
+          .catch(() => set(st.id, null));
+        return;
+      }
+      fetch(`${api}?product=water_level&date=latest&station=${st.tideStationId}&datum=MLLW&units=english&time_zone=lst_ldt&format=json&application=budat`)
+        .then(r => r.json())
+        .then(j => {
+          const row = j?.data?.[0];
+          const ft = row ? parseFloat(row.v) : NaN;
+          set(st.id, isNaN(ft) ? null : { ft, time: String(row.t).split(' ')[1] ?? '' });
+        })
+        .catch(() => set(st.id, null));
+    });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickIsland]);
   useEffect(() => {
     if (!picking) { setView({ zoom: 1, tx: 0, ty: 0 }); return; }
-    const z = 1.9;
-    const [cx, cy] = projectBase(-157.35, 20.6);
-    setView(clampView(z, width / 2 - cx * z, height / 2 - cy * z));
+    // One island, or the whole chain on the first page.
+    let x0: number, y0: number, x1: number, y1: number;
+    if (pickIsland) ({ x0, y0, x1, y1 } = islandBase(pickIsland));
+    else {
+      [x0, y0] = projectBase(-159.80, 22.24);
+      [x1, y1] = projectBase(-154.80, 18.90);
+    }
+    // Leave room for the buttons at the top and labels around the coast.
+    const fill = pickIsland ? 0.6 : 0.85;
+    const z = Math.min(PICK_MAX_ZOOM, fill * Math.min(width / (x1 - x0), (height - 60) / (y1 - y0)));
+    setView({ zoom: z, tx: width / 2 - ((x0 + x1) / 2) * z, ty: 30 + (height - 30) / 2 - ((y0 + y1) / 2) * z });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [picking]);
+  }, [picking, pickIsland]);
 
   // Two-finger gesture handles both zoom (scale) and pan (focal-point drag),
   // leaving one-finger swipes free for page changes and taps for buoys.
@@ -491,11 +560,32 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
         <Svg width={width} height={height}>
           {/* Island outlines: vector paths traced from the reference art, scaled
               live with zoom so they never pixelate */}
-          <G transform={`translate(${tx + offX * zoom}, ${ty + offY * zoom}) scale(${(zoom * mapW) / ISLAND_REF_W})`}>
-            {ISLAND_PATHS.map((d, i) => (
-              <Path key={i} d={d} fill={theme.accent} fillRule="evenodd" />
-            ))}
-          </G>
+          {tidePick && pickIsland ? (
+            // Zoomed on one island: a thin smoothed coastline instead of the
+            // traced stroke, which gets thick and blocky this close.
+            landRings().map((ring, i) => {
+              const pts = ring.map(([rx, ry]) =>
+                [(offX + (rx / IMG_W) * mapW) * zoom + tx, (offY + (ry / IMG_H) * mapH) * zoom + ty]);
+              if (pts.length < 3) return null;
+              let d = '';
+              for (let k = 0; k < pts.length; k++) {
+                const p0 = pts[(k - 1 + pts.length) % pts.length], p1 = pts[k], p2 = pts[(k + 1) % pts.length], p3 = pts[(k + 2) % pts.length];
+                if (k === 0) d += `M ${p1[0].toFixed(1)} ${p1[1].toFixed(1)}`;
+                const c1x = p1[0] + (p2[0] - p0[0]) / 6, c1y = p1[1] + (p2[1] - p0[1]) / 6;
+                const c2x = p2[0] - (p3[0] - p1[0]) / 6, c2y = p2[1] - (p3[1] - p1[1]) / 6;
+                d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)} ${c2x.toFixed(1)} ${c2y.toFixed(1)} ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
+              }
+              // Neighbouring islands faint, so the chosen one stands out.
+              const own = ring === islandRing(pickIsland);
+              return <Path key={`ring${i}`} d={d + ' Z'} stroke={theme.accent} strokeWidth={own ? 2.5 : 1.5} opacity={own ? 1 : 0.35} strokeLinejoin="round" fill="none" />;
+            })
+          ) : (
+            <G transform={`translate(${tx + offX * zoom}, ${ty + offY * zoom}) scale(${(zoom * mapW) / ISLAND_REF_W})`}>
+              {ISLAND_PATHS.map((d, i) => (
+                <Path key={i} d={d} fill={theme.accent} fillRule="evenodd" />
+              ))}
+            </G>
+          )}
           {!tidePick && swellFronts.map(front => {
             const [a, b] = front.ends.map(pt => {
               const [bx, by] = projectBase(pt.lon, pt.lat);
@@ -531,43 +621,132 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
           <G transform={`translate(${tx}, ${ty}) scale(${zoom})`}>
             {tidePick ? null : stationLayouts.map(L => renderStation(L, nudges[L.station.id] ?? { dx: 0, dy: 0 }, nudges[`${L.station.id}:deg`] ?? { dx: 0, dy: 0 }))}
           </G>
-          {tidePick && tidePick.stations.map(st => {
-            const [rx, ry] = snapToCoast(st.island, st.lon, st.lat);
-            const bx = offX + (rx / IMG_W) * mapW;
-            const by = offY + (ry / IMG_H) * mapH;
-            const x = bx * zoom + tx;
-            const y = by * zoom + ty;
-            const sel = (!tidePick.gpsMode && st.id === tidePick.selectedId) || st.id === previewId;
-            const [dx, dy, anchor] = PICK_LABEL[st.id] ?? [14, 4, 'start'];
-            const far = previewId === st.id && Math.hypot(dx, dy) > 20;
-            const lx = x + dx + (anchor === 'start' ? 2 : anchor === 'end' ? -2 : 0);
-            const ly = y + dy + 4;
-            const text = { x: lx, y: ly, fontSize: 11, fontFamily: 'Courier', fontWeight: 'bold' as const, textAnchor: anchor };
-            return (
-              <G key={st.id} onPress={() => (previewId === st.id ? tidePick.onSelect(st.id) : setPreviewId(st.id))}>
-                {far ? <Path d={`M ${x} ${y} L ${x + dx * 0.85} ${y + dy * 0.85 - (dy > 0 ? 0 : -3)}`} stroke={theme.accent} strokeWidth={0.9} opacity={0.7} /> : null}
-                <Circle cx={x} cy={y} r={22} fill="transparent" />
-                <Circle cx={x} cy={y} r={sel ? 6 : 4} fill={theme.accent} />
-                {sel ? <Circle cx={x} cy={y} r={2} fill="#fff" /> : null}
-                {previewId === st.id ? <SvgText {...text} fill={theme.background} stroke={theme.background} strokeWidth={4} strokeLinejoin="round">{st.name}</SvgText> : null}
-                {previewId === st.id ? <SvgText {...text} fill={theme.accent}>{st.name}</SvgText> : null}
-              </G>
+          {tidePick && !pickIsland && (() => {
+            const isls = PICK_ISLANDS.filter(isl => tidePick.stations.some(st => st.island === isl.name)).map(isl => {
+              const B = islandBase(isl.name);
+              const bx0 = B.x0, by0 = B.y0, bx1 = B.x1, by1 = B.y1;
+              const x0 = bx0 * zoom + tx, y0 = by0 * zoom + ty, x1 = bx1 * zoom + tx, y1 = by1 * zoom + ty;
+              // Lanai's label goes beside it: above would sit on Molokai.
+              return isl.labelLeft
+                ? { isl, x0, y0, x1, y1, lx: x0 - 8, ly: (y0 + y1) / 2 + 5, anchor: 'end' as const }
+                : { isl, x0, y0, x1, y1, lx: (x0 + x1) / 2, ly: y0 - 6, anchor: 'middle' as const };
+            });
+            const nudges = resolveOverlaps(
+              isls.map(I => ({ id: I.isl.name, fixed: [], movable: [textBox(I.lx, I.ly, I.isl.label, 14, I.anchor, 2)] })),
+              { bounds: { x0: 4, y0: 40, x1: width - 4, y1: height - 4 }, gap: 6 },
             );
-          })}
+            return isls.map(I => {
+              const n = nudges[I.isl.name] ?? { dx: 0, dy: 0 };
+              return (
+                <G key={I.isl.name} onPress={() => setPickIsland(I.isl.name)}>
+                  <Rect x={I.x0 - 8} y={I.y0 - 8} width={I.x1 - I.x0 + 16} height={I.y1 - I.y0 + 16} fill="transparent" />
+                  <SvgText x={I.lx + n.dx} y={I.ly + n.dy} fontSize={14} letterSpacing={2} fontFamily="Courier" fontWeight="bold" fill={theme.accent} textAnchor={I.anchor}>{I.isl.label}</SvgText>
+                </G>
+              );
+            });
+          })()}
+          {tidePick && pickIsland && (() => {
+            const toScreen = (rx: number, ry: number): [number, number] =>
+              [(offX + (rx / IMG_W) * mapW) * zoom + tx, (offY + (ry / IMG_H) * mapH) * zoom + ty];
+            const rings = landRings().map(r => r.map(([x, y]) => toScreen(x, y)));
+            const onLand = (x: number, y: number) => rings.some(r => pointInRing(r, x, y));
+            // Gauges placed first so they get the best spots.
+            const sts = tidePick.stations.filter(st => st.island === pickIsland)
+              .sort((p, q) => Number(!!p.predicted) - Number(!!q.predicted));
+            const reading = (st: HawaiiStation) => {
+              const g = gaugeNow[st.id];
+              const kind = st.predicted ? 'PREDICTED' : 'GAUGE';
+              if (g === undefined) return `${kind} …`;
+              if (g === null) return `${kind} --`;
+              // A prediction is for right now; a gauge shows when it last measured.
+              if (st.predicted) return `${kind} ${g.ft.toFixed(1)}FT`;
+              const [hh, mm] = g.time.split(':').map(Number);
+              const t = isNaN(hh) ? '' : ` ${hh % 12 || 12}:${String(mm).padStart(2, '0')}${hh >= 12 ? 'P' : 'A'}`;
+              return `${kind} ${g.ft.toFixed(1)}FT${t}`;
+            };
+            const bounds: Box = { x0: 4, y0: 60, x1: width - 4, y1: height - 4 };
+            const dots = sts.map(st => {
+              const [rx, ry] = snapToCoast(st.island, st.lon, st.lat);
+              const [x, y] = toScreen(rx, ry);
+              return { st, x, y };
+            });
+            const placed: Box[] = dots.map(d => ({ x0: d.x - 9, y0: d.y - 9, x1: d.x + 9, y1: d.y + 9 }));
+            // Each label tries spots all around its dot and takes the one that
+            // stays in open water, clear of other labels and dots.
+            const layouts = dots.map((d, idx) => {
+              let best: { cost: number; anchor: 'start' | 'middle' | 'end'; lx: number; ly: number; lines: Box[] } | null = null;
+              for (const dist of [14, 26, 42, 62, 90]) {
+                for (let k = 0; k < 16; k++) {
+                  const ang = (k / 16) * 2 * Math.PI;
+                  const ux = Math.cos(ang), uy = Math.sin(ang);
+                  const anchor: 'start' | 'middle' | 'end' = ux > 0.35 ? 'start' : ux < -0.35 ? 'end' : 'middle';
+                  const lx = d.x + ux * dist;
+                  // Name baseline; the reading sits 15px below it.
+                  const ly = uy < -0.35 ? d.y + uy * dist - 17 : uy > 0.35 ? d.y + uy * dist + 11 : d.y + uy * dist - 2;
+                  const lines = [textBox(lx, ly, d.st.name, 13, anchor), textBox(lx, ly + 15, reading(d.st), 11, anchor)];
+                  // Keep the text a little off the coastline, not just off land.
+                  let land = 0;
+                  for (const L of lines) {
+                    const x0 = L.x0 - 6, x1 = L.x1 + 6, y0 = L.y0 - 5, y1 = L.y1 + 5;
+                    for (let gx = 0; gx <= 10; gx++) for (let gy = 0; gy <= 3; gy++) {
+                      if (onLand(x0 + ((x1 - x0) * gx) / 10, y0 + ((y1 - y0) * gy) / 3)) land++;
+                    }
+                  }
+                  // The leader line from the dot shouldn't cross land either.
+                  const all = lines.reduce((a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) }));
+                  const ex = Math.max(all.x0, Math.min(d.x, all.x1)), ey = Math.max(all.y0, Math.min(d.y, all.y1));
+                  const segs = Math.max(1, Math.round(Math.hypot(ex - d.x, ey - d.y) / 6));
+                  for (let k = 2; k <= segs; k++) {
+                    if (onLand(d.x + ((ex - d.x) * k) / segs, d.y + ((ey - d.y) * k) / segs)) land += 2;
+                  }
+                  let over = 0;
+                  placed.forEach((P, pi) => { if (pi !== idx) for (const L of lines) over += overlapArea(L, P, 4); });
+                  let out = 0;
+                  for (const L of lines) out += outsideArea(L, bounds);
+                  const cost = land * 2000 + over * 30 + out * 300 + dist * 3;
+                  if (!best || cost < best.cost) best = { cost, anchor, lx, ly, lines };
+                }
+              }
+              best!.lines.forEach(L => placed.push(L));
+              return { ...d, ...best! };
+            });
+            return layouts.map(L => {
+              const sel = !tidePick.gpsMode && L.st.id === tidePick.selectedId;
+              const box = L.lines.reduce((a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) }));
+              const pred = !!L.st.predicted;
+              const far = Math.hypot((box.x0 + box.x1) / 2 - L.x, (box.y0 + box.y1) / 2 - L.y) > 50;
+              const ex = Math.max(box.x0, Math.min(L.x, box.x1)), ey = Math.max(box.y0, Math.min(L.y, box.y1));
+              return (
+                <G key={L.st.id} onPress={() => tidePick.onSelect(L.st.id)}>
+                  {far ? <Path d={`M ${L.x} ${L.y} L ${ex} ${ey}`} stroke={theme.accent} strokeWidth={0.9} opacity={0.6} /> : null}
+                  <Circle cx={L.x} cy={L.y} r={20} fill="transparent" />
+                  <Rect x={box.x0 - 8} y={box.y0 - 8} width={box.x1 - box.x0 + 16} height={box.y1 - box.y0 + 16} fill="transparent" />
+                  {pred ? (
+                    <Circle cx={L.x} cy={L.y} r={sel ? 7 : 5.5} fill={theme.background} stroke={theme.accent} strokeWidth={2} strokeDasharray={sel ? undefined : '2.5 2'} />
+                  ) : (
+                    <Circle cx={L.x} cy={L.y} r={sel ? 7.5 : 6} fill={theme.accent} />
+                  )}
+                  {sel ? <Circle cx={L.x} cy={L.y} r={2.5} fill={pred ? theme.accent : theme.background} /> : null}
+                  <SvgText x={L.lx} y={L.ly} fontSize={13} fontFamily="Courier" fontWeight="bold" fill={theme.accent} textAnchor={L.anchor}>{L.st.name}</SvgText>
+                  <SvgText x={L.lx} y={L.ly + 15} fontSize={11} fontFamily="Courier" fontStyle={pred ? 'italic' : 'normal'} fill={pred ? theme.muted : theme.accent} textAnchor={L.anchor}>{reading(L.st)}</SvgText>
+                </G>
+              );
+            });
+          })()}
         </Svg>
         {tidePick ? (
           <View style={{ position: 'absolute', top: 6, left: 12, right: 12, flexDirection: 'row', justifyContent: 'space-between' }}>
-            <Pressable onPress={tidePick.onGPS} style={{ borderWidth: 1, borderColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: tidePick.gpsMode ? theme.accentDim : 'transparent' }}>
-              <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>MY LOCATION</Text>
+            <Pressable onPress={tidePick.onGPS} style={{ borderWidth: 1, borderColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: tidePick.gpsMode ? theme.accentDim : theme.background }}>
+              <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>PRECISE LOCATION</Text>
             </Pressable>
-            <Pressable onPress={tidePick.onClose} style={{ borderWidth: 1, borderColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5 }}>
-              <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>CLOSE</Text>
+            <Pressable onPress={pickIsland ? () => setPickIsland(null) : tidePick.onClose} style={{ borderWidth: 1, borderColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: theme.background }}>
+              <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>{pickIsland ? '‹ ISLANDS' : 'CLOSE'}</Text>
             </Pressable>
           </View>
         ) : null}
         {tidePick ? (
           <Text pointerEvents="none" style={{ position: 'absolute', top: 44, left: 0, right: 0, textAlign: 'center', color: theme.muted, fontFamily: 'Courier', fontSize: 10, letterSpacing: 1 }}>
-            {previewId ? 'TAP AGAIN TO SELECT' : 'TAP A DOT TO SEE ITS NAME'}
+            {pickIsland ? 'TAP A STATION' : 'TAP AN ISLAND'}
           </Text>
         ) : null}
       </View>

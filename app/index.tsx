@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Location from 'expo-location';
 import {
   View,
   Text,
@@ -14,6 +15,7 @@ import {
   TouchableWithoutFeedback,
   Platform,
   Linking,
+  Alert,
   Animated,
   Easing,
 } from 'react-native';
@@ -59,6 +61,7 @@ function useScreen() {
 const WIND_INFO_H = 180;
 const WIND_ARROW = 40;
 const MAP_DISPLAY_KEY = '@budat/map_display/v1';
+const GPS_MODE_KEY = '@budat/gps_mode/v1';
 const PRECISE_TIDE_KEY = '@budat/precise_tide/v1';
 const DEFAULT_MAP_DISPLAY: BuoyDisplayOptions = { title: true, time: true, swell: true, degrees: true, arrows: true, dataSource: 'swell' };
 
@@ -812,7 +815,7 @@ function StationPicker({ visible, current, gpsMode, onSelect, onSelectGPS, onClo
               <Text style={[pickerStyles.stationName, { color: !gpsMode && s.id === current ? theme.accent : theme.textPrimary }]}>
                 {s.name}
               </Text>
-              <Text style={[pickerStyles.stationIsland, { color: theme.muted }]}>{s.island}</Text>
+              <Text style={[pickerStyles.stationIsland, { color: theme.muted }]}>{s.island}{s.predicted ? ' · PREDICTED' : ' · GAUGE'}</Text>
             </View>
             {!gpsMode && s.id === current && (
               <Text style={[pickerStyles.check, { color: theme.accent }]}>✓</Text>
@@ -1460,7 +1463,26 @@ export default function HomeScreen() {
   const { station: selectedStation, selectStation } = useSelectedStation();
   const [stationPickerVisible, setStationPickerVisible] = useState(false);
   const [tidePickMode, setTidePickMode] = useState(false);
-  const [gpsMode, setGPSMode] = useState(true);
+  // My Location: only asks for permission when tapped. Reopens in it if the
+  // user chose it before and permission is already granted.
+  const [gpsMode, setGPSMode] = useState(false);
+  const gpsTapped = useRef(false);
+  useEffect(() => {
+    AsyncStorage.getItem(GPS_MODE_KEY).then(async raw => {
+      if (raw === '0') return;
+      const { status } = await Location.getForegroundPermissionsAsync();
+      if (status === 'granted') setGPSMode(true);
+    }).catch(() => {});
+  }, []);
+  const chooseGPS = useCallback(() => {
+    gpsTapped.current = true;
+    setGPSMode(true);
+    AsyncStorage.setItem(GPS_MODE_KEY, '1').catch(() => {});
+  }, []);
+  const chooseStationManually = useCallback(() => {
+    setGPSMode(false);
+    AsyncStorage.setItem(GPS_MODE_KEY, '0').catch(() => {});
+  }, []);
   const { station: gpsStation, status: gpsStatus, coords: gpsCoords } = useGPSStation(gpsMode);
   const [preciseTide, setPreciseTide] = useState(false);
   const [preciseTideLoaded, setPreciseTideLoaded] = useState(false);
@@ -1475,7 +1497,20 @@ export default function HomeScreen() {
   }, [preciseTide, preciseTideLoaded]);
   const activeStation = gpsMode && gpsStation ? gpsStation : selectedStation;
   useEffect(() => {
-    if (gpsStatus === 'denied' || gpsStatus === 'error') setGPSMode(false);
+    if (gpsStatus !== 'denied' && gpsStatus !== 'error') return;
+    setGPSMode(false);
+    if (gpsTapped.current) {
+      gpsTapped.current = false;
+      if (gpsStatus === 'denied') {
+        Alert.alert(
+          'Location is off',
+          'To use the tide gauge nearest you, allow BUDAT to use your location in Settings.',
+          [{ text: 'Not now', style: 'cancel' }, { text: 'Open Settings', onPress: () => Linking.openSettings() }],
+        );
+      } else {
+        Alert.alert('Location unavailable', "BUDAT couldn't find your location. Try again in a moment.");
+      }
+    }
   }, [gpsStatus]);
 
   useEffect(() => {
@@ -1757,12 +1792,13 @@ export default function HomeScreen() {
           selectedId: selectedStation.id,
           gpsMode,
           onSelect: id => {
-            setGPSMode(false);
+            chooseStationManually();
             const st = HAWAII_STATIONS.find(x => x.id === id);
             if (st) selectStation(st);
             setTidePickMode(false);
           },
-          onGPS: () => { setGPSMode(true); setTidePickMode(false); },
+          // Predicted tide at the user's own spot, from the nearest stations' constants.
+          onGPS: () => { chooseGPS(); setPreciseTide(true); setTidePickMode(false); },
           onClose: () => setTidePickMode(false),
         } : null}
       />
@@ -2286,11 +2322,11 @@ export default function HomeScreen() {
         current={selectedStation.id}
         gpsMode={gpsMode}
         onSelect={id => {
-          setGPSMode(false);
+          chooseStationManually();
           const s = HAWAII_STATIONS.find(st => st.id === id);
           if (s) selectStation(s);
         }}
-        onSelectGPS={() => setGPSMode(true)}
+        onSelectGPS={chooseGPS}
         onClose={() => setStationPickerVisible(false)}
         theme={theme}
       />

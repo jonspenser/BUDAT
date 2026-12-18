@@ -11,8 +11,11 @@ export function useSelectedStation() {
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY).then(val => {
       if (val) {
-        const found = HAWAII_STATIONS.find(s => s.id === val);
-        if (found) setStation(found);
+        const id = val;
+        const found = HAWAII_STATIONS.find(s => s.id === id);
+        if (found) {
+          setStation(found);
+        }
       }
       setLoaded(true);
     }).catch(() => setLoaded(true));

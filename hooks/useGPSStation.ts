@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import * as Location from 'expo-location';
-import { HawaiiStation, HAWAII_STATIONS } from '../constants/hawaiiStations';
+import { HawaiiStation, TIDE_GAUGES } from '../constants/hawaiiStations';
 
 function haversineMiles(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 3958.8;
@@ -13,21 +13,6 @@ function haversineMiles(lat1: number, lon1: number, lat2: number, lon2: number):
       Math.sin(dLon / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
-
-// Approximate lat/lon for each HAWAII_STATION (used for nearest-station lookup)
-const STATION_COORDS: Record<string, { lat: number; lon: number }> = {
-  kahului:    { lat: 20.895, lon: -156.475 },
-  hana:       { lat: 20.758, lon: -155.990 },
-  lahaina:    { lat: 20.874, lon: -156.681 },
-  kihei:      { lat: 20.745, lon: -156.448 },
-  honolulu:   { lat: 21.307, lon: -157.867 },
-  waianae:    { lat: 21.447, lon: -158.186 },
-  nawiliwili: { lat: 21.954, lon: -159.356 },
-  hilo:       { lat: 19.730, lon: -155.060 },
-  kawaihae:   { lat: 20.036, lon: -155.831 },
-  kona:       { lat: 19.642, lon: -155.998 },
-  lanai:      { lat: 20.744, lon: -156.882 },
-};
 
 export type GPSStatus = 'idle' | 'requesting' | 'denied' | 'resolved' | 'error';
 
@@ -59,12 +44,10 @@ export function useGPSStation(enabled: boolean) {
         if (cancelled) return;
         const { latitude, longitude } = loc.coords;
 
-        let nearest: HawaiiStation = HAWAII_STATIONS[0];
+        let nearest: HawaiiStation = TIDE_GAUGES[0];
         let minDist = Infinity;
-        for (const s of HAWAII_STATIONS) {
-          const coords = STATION_COORDS[s.id];
-          if (!coords) continue;
-          const d = haversineMiles(latitude, longitude, coords.lat, coords.lon);
+        for (const s of TIDE_GAUGES) {
+          const d = haversineMiles(latitude, longitude, s.lat, s.lon);
           if (d < minDist) { minDist = d; nearest = s; }
         }
 
