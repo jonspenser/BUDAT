@@ -47,7 +47,6 @@ import HawaiiMap, { BuoyDisplayOptions } from '../components/HawaiiMap';
 import { swellFrontLine, swellName, isGroundswell } from '../utils/swells';
 import { useSwellTracker, SOURCE_COORDS } from '../hooks/useSwellTracker';
 import BuoyReadingsPanel from '../components/BuoyReadingsPanel';
-import { PastSwellsPage, FutureSwellsPage } from '../components/SwellPages';
 import { syncWidgetTideStation } from '../utils/widgetSync';
 import HistoricalDateEntry, { HistoricalDate } from '../components/HistoricalDateEntry';
 import TideChart from '../components/TideChart';
@@ -1370,10 +1369,6 @@ export default function HomeScreen() {
   }, [swellTracking, swellNow, swellTracker.active]);
 
   // Pages: 0 = past swells, 1 = map, 2 = future swells.
-  const pageAnim = useRef(new Animated.Value(1)).current;
-  const goPage = useCallback((p: number) => {
-    Animated.spring(pageAnim, { toValue: p, useNativeDriver: true, bounciness: 0, speed: 16 }).start();
-  }, [pageAnim]);
 
   // ── Historical mode ──
   const [historicalMode, setHistoricalMode] = useState(false);
@@ -1793,8 +1788,6 @@ export default function HomeScreen() {
         nearshoreHistory={nearshoreHistory}
         graphBuoyIds={heldGraphBuoyId ? [heldGraphBuoyId] : []}
         swellFronts={historicalMode ? [] : swellFronts}
-        onSwipeLeft={historicalMode ? undefined : () => goPage(2)}
-        onSwipeRight={historicalMode ? undefined : () => goPage(0)}
         displayOptions={mapDisplay}
         theme={theme}
         onBuoyPress={handleBuoyPress}
@@ -1939,42 +1932,9 @@ export default function HomeScreen() {
         onLayout={e => setPagerHeight(e.nativeEvent.layout.height)}
       >
         {pagerHeight > 0 && (
-          <Animated.View
-            style={{
-              flexDirection: 'row',
-              width: SCREEN_W * 3,
-              height: pagerHeight,
-              transform: [{ translateX: Animated.multiply(pageAnim, -SCREEN_W) }],
-            }}
-          >
-            <PastSwellsPage
-              past={swellTracker.past}
-              active={swellTracker.active}
-              width={SCREEN_W}
-              height={pagerHeight}
-              theme={theme}
-              now={swellTracker.now}
-              loading={swellTracker.loading}
-              error={swellTracker.error}
-              onRefresh={swellTracker.refresh}
-              onBack={() => goPage(1)}
-            />
-            <View style={{ width: SCREEN_W, height: pagerHeight }}>
-              {renderMapTidePage()}
-            </View>
-            <FutureSwellsPage
-              incoming={swellTracker.incoming}
-              forecast={swellTracker.forecast}
-              width={SCREEN_W}
-              height={pagerHeight}
-              theme={theme}
-              now={swellTracker.now}
-              loading={swellTracker.loading}
-              error={swellTracker.error}
-              onRefresh={swellTracker.refresh}
-              onBack={() => goPage(1)}
-            />
-          </Animated.View>
+          <View style={{ width: SCREEN_W, height: pagerHeight }}>
+            {renderMapTidePage()}
+          </View>
         )}
         {/* Vintage tape machine — floats above the tide chart during historical playback */}
         {historicalMode && (

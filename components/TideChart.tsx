@@ -222,9 +222,10 @@ export default function TideChart({ predictions, width, height, theme, dayOffset
           const cx = PAD_LEFT + m.x;
           const cy = PAD_TOP + m.y;
           const isHigh = m.type === 'H';
-          // Clamp low labels up if they'd overlap the x-axis
-          const nearBottom = cy + 30 > CHART_HEIGHT - PAD_BOT;
-          const up = isHigh || nearBottom;
+          // Labels sit inside the curve: under a high tide's peak, above a low
+          // tide's trough. That keeps them clear of the TODAY / TOMORROW labels
+          // at the top and the hour labels at the bottom.
+          const up = !isHigh;
           const labelY = (up ? cy - 10 : cy + 18) + (up ? -bump : bump);
           const htLabelY = (up ? cy - 20 : cy + 28) + (up ? -bump : bump);
           return (
