@@ -144,7 +144,14 @@ private func fetchSpecReading(stationId: String) async -> Reading? {
         let date = observationDate(row)
         // .spec only has a 16-point compass word; .swdir has whole degrees per wave period
         var direction = row["SwD"].flatMap { compass[$0] }
-        if period > 0, let exact = await exactDirection(stationId: stationId, date: date, period: period) {
+        // MWD is NOAA's direction at the dominant period, in whole degrees. When the
+        // swell is the dominant wave, use it; otherwise MWD describes the wind waves,
+        // so take the swell's direction from .swdir.
+        let mwd = row["MWD"].flatMap { Double($0) }.flatMap { $0 < 361 ? $0 : nil }
+        if period > 0, let mwd, let dpd = await dominantPeriod(stationId: stationId, date: date),
+           abs(1 / dpd - 1 / period) <= 0.006 {
+            direction = mwd
+        } else if period > 0, let exact = await exactDirection(stationId: stationId, date: date, period: period) {
             direction = exact
         }
         return Reading(date: date, height: height, period: period, direction: direction)
@@ -166,6 +173,17 @@ private func fetchStdmetReading(stationId: String) async -> Reading? {
             period: number("DPD", below: 90),
             direction: number("MWD", below: 361)
         )
+    }
+    return nil
+}
+
+/// Dominant wave period (DPD) of the .txt reading taken at `date`.
+private func dominantPeriod(stationId: String, date: Date?) async -> Double? {
+    guard let date,
+          let text = await fetchText("https://www.ndbc.noaa.gov/data/realtime2/\(stationId).txt") else { return nil }
+    for row in newestRows(text, limit: 24) where observationDate(row) == date {
+        guard let raw = row["DPD"], let value = Double(raw), value > 0, value < 90 else { return nil }
+        return value
     }
     return nil
 }

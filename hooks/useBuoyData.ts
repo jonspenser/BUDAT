@@ -218,6 +218,10 @@ export function exactSwellDir(rows: SwdirRow[], ts: Date, periodS: number): numb
   return bin[1] >= 0 && bin[1] < 360 ? Math.round(bin[1]) : null;
 }
 
+// Dominant period and swell period count as the same waves when their
+// frequencies are within about one .swdir bin (e.g. 13 s vs 13.3 s).
+const DOMINANT_TOL_HZ = 0.006;
+
 const NDBC_BASE = 'https://www.ndbc.noaa.gov/data/realtime2/';
 const REFRESH_MS = 5 * 60 * 1000;
 const cacheKey = (id: string) => `@budat/buoy_cache/v3/${id}`;
@@ -264,8 +268,16 @@ export async function fetchBuoyRows(stationId: string): Promise<BuoyReading[]> {
       if (spec) {
         row.SwH  = spec.SwH;
         row.SwP  = spec.SwP;
-        // .spec only has a 16-point compass word; prefer whole degrees
-        row.SwD  = (spec.SwP !== null ? exactSwellDir(swdirRows, spec.ts, spec.SwP) : null) ?? spec.SwD;
+        // .spec only has a 16-point compass word for swell direction. NOAA's MWD
+        // is the direction at the dominant period (1° steps, every reading), so
+        // when the swell is the dominant wave it is the most precise value.
+        // When wind waves dominate, MWD describes them instead, so take the
+        // swell's direction from .swdir (hourly, 4° steps).
+        const swellDominant = spec.SwP !== null && spec.MWD !== null && row.DPD !== null
+          && Math.abs(1 / row.DPD - 1 / spec.SwP) <= DOMINANT_TOL_HZ;
+        row.SwD = swellDominant
+          ? spec.MWD
+          : (spec.SwP !== null ? exactSwellDir(swdirRows, spec.ts, spec.SwP) : null) ?? spec.SwD;
         row.WWH  = spec.WWH;
         if (spec.MWD !== null) row.MWD = spec.MWD;
       }
