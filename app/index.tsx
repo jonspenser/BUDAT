@@ -1507,12 +1507,14 @@ export default function HomeScreen() {
       }
     }
     // Map labels only say PEAK NOW (peak within about an hour) or PEAKED (seen in the
-    // buoy's own readings). Projected times live on the ▶ UPDATE screen's PEAK CHECK.
+    // buoy's own readings, or a projected peak that has passed while it isn't rising). Projected times live on the ▶ UPDATE screen's PEAK CHECK.
     for (const [id, L] of Object.entries(labels)) {
       if (L.text === 'PEAK NOW') continue;
       if (L.kind === 'past' && !L.text.includes('~')) continue;
-      const falling = swellTrend(liveNearshoreHistory[id]) === 'down';
-      if (L.t != null && Math.abs(L.t - now) <= 3600_000 && !falling) { labels[id] = { ...L, text: 'PEAK NOW' }; continue; }
+      const trendNow = swellTrend(liveNearshoreHistory[id]);
+      if (L.t != null && Math.abs(L.t - now) <= 3600_000 && trendNow !== 'down') { labels[id] = { ...L, text: 'PEAK NOW' }; continue; }
+      // A projected peak that's already behind us, and the buoy isn't rising: it peaked.
+      if (L.t != null && L.t < now && trendNow !== 'up') { labels[id] = { ...L, text: 'PEAKED' }; continue; }
       delete labels[id];
     }
     delete labels['51001']; // NW label sits at the top edge; no room for a peak line
