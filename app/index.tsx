@@ -49,7 +49,7 @@ import HawaiiMap, { BuoyDisplayOptions } from '../components/HawaiiMap';
 import { router } from 'expo-router';
 import { ISLANDS, IslandId } from '../constants/islands';
 import { useHomeIsland } from '../hooks/useHomeIsland';
-import { projectIslandBuoy } from '../utils/swellUpdate';
+import { projectIslandBuoy, projectIslandHistory } from '../utils/swellUpdate';
 import BuoyReadingsPanel from '../components/BuoyReadingsPanel';
 import { syncWidgetTideStation } from '../utils/widgetSync';
 import HistoricalDateEntry, { HistoricalDate } from '../components/HistoricalDateEntry';
@@ -1426,6 +1426,14 @@ export default function HomeScreen() {
     }
     return out;
   }, [projectOffline, nearshoreData, nearshoreHistory]);
+  const liveNearshoreHistory = useMemo(() => {
+    if (!projectOffline) return nearshoreHistory;
+    const out = { ...nearshoreHistory };
+    for (const id of ['51208', '51205', '51206']) {
+      if (liveNearshoreData[id]?.projected) out[id] = projectIslandHistory(id, nearshoreHistory, ISLANDS);
+    }
+    return out;
+  }, [projectOffline, nearshoreHistory, liveNearshoreData]);
   const displayedNearshoreData = historicalMode && historicalQueryDate ? historicalData : liveNearshoreData;
   const selectedBuoyAlert = buoyAlerts.find(alert => alert.stationId === selectedAlertBuoyId)
     ?? defaultBuoyAlert(selectedAlertBuoyId);
@@ -1794,7 +1802,7 @@ export default function HomeScreen() {
     >
       <BuoyGrid
         nearshoreData={displayedNearshoreData}
-        nearshoreHistory={nearshoreHistory}
+        nearshoreHistory={liveNearshoreHistory}
         graphBuoyIds={heldGraphBuoyId ? [heldGraphBuoyId] : []}
         displayOptions={mapDisplay}
         theme={theme}

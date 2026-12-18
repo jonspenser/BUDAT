@@ -428,7 +428,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     const pStr = offline ? '' : formatPeriod(sourcePeriod ?? null);
     const ts   = offline || isHistorical ? '' : `${d!.projected ? 'EST ' : ''}${formatHawaiiTime(d!.timestamp)}`;
     const extras: ExtraLine[] = [];
-    if (ts && !d?.projected) {
+    if (ts) {
       const tr = swellTrend(nearshoreHistory?.[station.id]);
       if (tr) extras.push({ text: TREND_WORD[tr], color: tr === 'flat' ? null : TREND_COLORS[tr], bold: true, trend: tr, isTime: false });
     }
@@ -545,7 +545,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     if (displayOptions.title) movable.push(off(textBox(labelX, nameY, titleText, fName, labelAnchor), 'title'));
     if (displayOptions.swell) movable.push(off(textBox(labelX, dataY, swellText, fData, labelAnchor), 'swell'));
     if (displayOptions.time && ts) movable.push(off(textBox(timeX, tsY, ts, fTs, timeAnchor), 'time'));
-    extras.forEach((e, i) => movable.push(off(textBox(timeX, extraYs[i], e.text, e.isTime ? fTs : fTs + 1, timeAnchor), 'time')));
+    extras.forEach((_, i) => movable.push(off(textBox(timeX, extraYs[i], '  ', fTs + 1, timeAnchor), 'time')));
 
     return {
       station, x, y, d, dirLabel, ts, fName, fData, fTs, fDeg, degY, nameY, dataY, tsY, labelX, labelAnchor,
@@ -609,21 +609,16 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
           {displayOptions.swell ? <SvgText transform={at('swell')} x={labelX} y={dataY} fontSize={fData} fontFamily="Courier" fill={theme.accent} textAnchor={labelAnchor}>{swellText}</SvgText> : null}
           {displayOptions.time ? <SvgText transform={at('time')} x={timeX} y={tsY} fontSize={fTs} fontFamily="Courier" fill={theme.muted} textAnchor={timeAnchor}>{ts}</SvgText> : null}
           {extras.map((e, i) => {
-            const fx = e.isTime ? fTs : fTs + 1;
+            // Trend: a colored arrow only (green up, red down, muted sideways for holding).
             const color = e.color ?? theme.muted;
             const ty = extraYs[i];
-            const w = e.text.length * fx * 0.6;
-            const left = timeAnchor === 'middle' ? timeX - w / 2 : timeAnchor === 'end' ? timeX - w : timeX;
-            const tx = left - 6, cy = ty - fx * 0.35;
-            const tri = e.trend === 'up' ? `${tx},${cy - 4} ${tx + 4},${cy + 3} ${tx - 4},${cy + 3}`
-              : e.trend === 'down' ? `${tx},${cy + 4} ${tx + 4},${cy - 3} ${tx - 4},${cy - 3}`
-              : e.trend === 'flat' ? `${tx + 4},${cy} ${tx - 3},${cy - 4} ${tx - 3},${cy + 4}` : null;
-            return (
-              <G key={e.text} transform={at('time')}>
-                {tri ? <Polygon points={tri} fill={color} /> : null}
-                <SvgText x={timeX} y={ty} fontSize={fx} fontFamily="Courier" fontWeight={e.bold ? 'bold' : 'normal'} fill={color} textAnchor={timeAnchor}>{e.text}</SvgText>
-              </G>
-            );
+            const r = 5;
+            const cx = timeAnchor === 'middle' ? timeX : timeAnchor === 'end' ? timeX - r : timeX + r;
+            const cy = ty - 3.5;
+            const tri = e.trend === 'up' ? `${cx},${cy - r} ${cx + r},${cy + r * 0.8} ${cx - r},${cy + r * 0.8}`
+              : e.trend === 'down' ? `${cx},${cy + r} ${cx + r},${cy - r * 0.8} ${cx - r},${cy - r * 0.8}`
+              : `${cx + r},${cy} ${cx - r * 0.8},${cy - r} ${cx - r * 0.8},${cy + r}`;
+            return <Polygon key={`trend-${i}`} transform={at('time')} points={tri} fill={color} />;
           })}
           {isEditing && (
             <Rect

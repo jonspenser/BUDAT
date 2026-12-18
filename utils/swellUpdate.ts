@@ -377,3 +377,42 @@ export function projectIslandBuoy(
     projected: true,
   };
 }
+
+/**
+ * The projected history for an offline island buoy: its source buoy's readings
+ * (Waimea, or the NW buoy for Kauai) shifted later by the measured lag and scaled
+ * by the height ratio, up to now. Used for the projected reading's trend.
+ */
+export function projectIslandHistory(
+  buoyId: string,
+  rows: Record<string, BuoyReading[] | undefined>,
+  islands: Island[],
+  now: number = Date.now(),
+): BuoyReading[] {
+  const island = islands.find(i => i.buoyId === buoyId);
+  if (!island || buoyId === WAIMEA) return [];
+  const rel = FROM_WAIMEA[island.id];
+  if (rel.ratio == null) return [];
+  let srcRows: BuoyReading[] | undefined;
+  let leadH: number;
+  let ratio = rel.ratio;
+  if (rel.lagH > 0) {
+    srcRows = rows[WAIMEA];
+    leadH = rel.lagH;
+  } else {
+    srcRows = rows[NW_BUOY];
+    const pts = toPoints(srcRows);
+    if (!pts.length) return [];
+    leadH = nwToWaimeaH(pts[pts.length - 1].dir) + rel.lagH;
+    ratio = NW_TO_WAIMEA_RATIO * rel.ratio;
+  }
+  if (!srcRows || leadH <= 0) return [];
+  const out: BuoyReading[] = [];
+  for (const r of srcRows) {
+    const t = r.timestamp.getTime() + leadH * HOUR;
+    if (t > now) continue;
+    const scale = (v: number | null) => (v == null ? null : v * ratio);
+    out.push({ ...r, stationId: buoyId, timestamp: new Date(t), WVHT: scale(r.WVHT), SwH: scale(r.SwH), projected: true });
+  }
+  return out;
+}
