@@ -28,7 +28,7 @@ export interface NearshoreStation {
   centerDegree?: boolean;
   centerLabels?: boolean;
   timeBottom?: boolean;
-  /** Put the peak-time line just under the dot (label at the top edge has no room above). */
+  /** Compact label (top edge): trend arrow sits beside the time instead of its own row. */
   peakBelowDot?: boolean;
 }
 

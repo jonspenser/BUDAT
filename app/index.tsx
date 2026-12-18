@@ -1440,6 +1440,7 @@ export default function HomeScreen() {
   // Projected peak time for each buoy (same logic as the ▶ UPDATE screen).
   const peakTimes = useMemo(() => {
     const labels = peakLabels(nearshoreHistory, ISLANDS);
+    delete labels['51001']; // NW label sits at the top edge; no room for a peak line
     // Offline island buoys only get a (projected) peak when projected readings are on.
     for (const id of ['51208', '51205', '51206']) {
       const r = liveNearshoreData[id];
