@@ -3,11 +3,11 @@ import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Linking } from 'r
 import { Theme } from '../constants/colors';
 import { NEARSHORE_STATIONS } from '../constants/buoys';
 import { BuoyReading } from '../hooks/useBuoyData';
-import { ISLANDS } from '../hooks/useSwellTracker';
 import { readingArrival, cardinal } from '../utils/swells';
 import { clock, dayClock } from '../utils/hawaiiClock';
 
-const MAUI = ISLANDS.find(i => i.name === 'MAUI')!.at;
+// Where the Maui arrival times are worked out for.
+const MAUI = { lat: 20.80, lon: -156.33 };
 const MAX_ROWS = 24;
 
 interface Props {
