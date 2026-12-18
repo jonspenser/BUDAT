@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { G, Polygon, Circle, Path, Rect, Text as SvgText } from 'react-native-svg';
@@ -100,6 +100,9 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
   // crisp at any zoom, unlike ScrollView zoom which magnifies the raster.
   const [view, setView] = useState<ViewTransform>({ zoom: 1, tx: 0, ty: 0 });
   const viewRef = useRef(view);
+  // Tide picker: the view its layout was made for. Everything it draws is laid
+  // out once at this view and then scaled with pinch, like one image.
+  const [pickRef, setPickRef] = useState<ViewTransform | null>(null);
   viewRef.current = view;
   const gestureStart = useRef({ zoom: 1, tx: 0, ty: 0, fx: 0, fy: 0 });
   const closeSwipeStartY = useRef<number | null>(null);
@@ -131,6 +134,10 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
   ];
 
   const clampView = (z: number, x: number, y: number): ViewTransform => {
+    if (tidePick && pickRef) {
+      // Picker: zoom from half to five times its opening view, pan freely.
+      return { zoom: Math.min(pickRef.zoom * 5, Math.max(pickRef.zoom * 0.5, z)), tx: x, ty: y };
+    }
     const zc = Math.min(MAX_ZOOM, Math.max(1, z));
     return {
       zoom: zc,
@@ -219,7 +226,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pickIsland]);
   useEffect(() => {
-    if (!picking) { setView({ zoom: 1, tx: 0, ty: 0 }); return; }
+    if (!picking) { setView({ zoom: 1, tx: 0, ty: 0 }); setPickRef(null); return; }
     // One island, or the whole chain on the first page.
     let x0: number, y0: number, x1: number, y1: number;
     if (pickIsland && ISLAND_COAST[pickIsland]) {
@@ -228,13 +235,15 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
       y0 = Math.min(...pts.map(p => p[1])); y1 = Math.max(...pts.map(p => p[1]));
     } else if (pickIsland) ({ x0, y0, x1, y1 } = islandBase(pickIsland));
     else {
-      [x0, y0] = projectBase(-159.80, 22.24);
+      [x0, y0] = projectBase(-160.25, 22.24);
       [x1, y1] = projectBase(-154.80, 18.90);
     }
     // Leave room for the buttons at the top and labels around the coast.
-    const fill = pickIsland ? 0.6 : 0.85;
+    const fill = pickIsland ? 0.55 : 0.7;
     const z = Math.min(PICK_MAX_ZOOM, fill * Math.min(width / (x1 - x0), (height - 60) / (y1 - y0)));
-    setView({ zoom: z, tx: width / 2 - ((x0 + x1) / 2) * z, ty: 30 + (height - 30) / 2 - ((y0 + y1) / 2) * z });
+    const v = { zoom: z, tx: width / 2 - ((x0 + x1) / 2) * z, ty: 30 + (height - 30) / 2 - ((y0 + y1) / 2) * z };
+    setView(v);
+    setPickRef(v);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picking, pickIsland]);
 
@@ -248,18 +257,19 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     })
     .onUpdate(e => {
       const s = gestureStart.current;
-      const z = Math.min(MAX_ZOOM, Math.max(1, s.zoom * e.scale));
+      const z = clampView(s.zoom * e.scale, 0, 0).zoom;
       const k = z / s.zoom;
       setView(clampView(z, e.focalX - (s.fx - s.tx) * k, e.focalY - (s.fy - s.ty) * k));
     })
     .onEnd(() => {
-      if (viewRef.current.zoom < 1.02) setView({ zoom: 1, tx: 0, ty: 0 });
+      if (!tidePick && viewRef.current.zoom < 1.02) setView({ zoom: 1, tx: 0, ty: 0 });
     });
 
   const doubleTap = Gesture.Tap()
     .runOnJS(true)
     .numberOfTaps(2)
     .onEnd(e => {
+      if (tidePick) { if (pickRef) setView(pickRef); return; }
       const islands = [
         [-159.50, 22.05], // Kauai
         [-157.96, 21.48], // Oahu
@@ -555,119 +565,32 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
       });
   lastNudges.current = nudges;
 
-  return (
-    <GestureDetector gesture={gesture}>
-      <View
-        style={{ width, height, backgroundColor: theme.background }}
-        onTouchStart={e => {
-          if (!isHistorical || e.nativeEvent.touches.length !== 1) {
-            closeSwipeStartY.current = null;
-            return;
-          }
-          closeSwipeStartY.current = e.nativeEvent.touches[0].pageY;
-          closeSwipeTriggered.current = false;
-        }}
-        onTouchMove={e => {
-          if (!isHistorical || closeSwipeTriggered.current || closeSwipeStartY.current === null) return;
-          if (e.nativeEvent.touches.length !== 1) return;
-          const dy = e.nativeEvent.touches[0].pageY - closeSwipeStartY.current;
-          if (dy >= 28) {
-            closeSwipeTriggered.current = true;
-            onSwipeDown?.();
-          }
-        }}
-        onTouchEnd={() => {
-          closeSwipeStartY.current = null;
-          closeSwipeTriggered.current = false;
-        }}
-      >
-        <Svg width={width} height={height}>
-          {/* Island outlines: vector paths traced from the reference art, scaled
-              live with zoom so they never pixelate */}
-          {tidePick && pickIsland ? (
-            // Zoomed on one island: its real coastline, neighbours faint.
-            Object.entries(ISLAND_COAST).map(([name, ring]) => {
-              const d = ring.map(([lo, la], k) => {
-                const [bx, by] = projectCoast(lo, la);
-                return `${k ? 'L' : 'M'} ${(bx * zoom + tx).toFixed(1)} ${(by * zoom + ty).toFixed(1)}`;
-              }).join(' ');
-              const own = name === pickIsland;
-              return <Path key={`coast${name}`} d={d + ' Z'} stroke={theme.accent} strokeWidth={own ? 2.5 : 1.5} opacity={own ? 1 : 0.35} strokeLinejoin="round" fill="none" />;
-            })
-          ) : (
-            <G transform={`translate(${tx + offX * zoom}, ${ty + offY * zoom}) scale(${(zoom * mapW) / ISLAND_REF_W})`}>
-              {ISLAND_PATHS.map((d, i) => (
-                <Path key={i} d={d} fill={theme.accent} fillRule="evenodd" />
-              ))}
-            </G>
-          )}
-          {!tidePick && swellFronts.map(front => {
-            const [a, b] = front.ends.map(pt => {
-              const [bx, by] = projectBase(pt.lon, pt.lat);
-              return [bx * zoom + tx, by * zoom + ty];
-            });
-            // Label where the line passes closest to the middle of the map.
-            const vx = b[0] - a[0], vy = b[1] - a[1];
-            const len2 = vx * vx + vy * vy || 1;
-            const u = Math.max(0, Math.min(1, ((width / 2 - a[0]) * vx + (height / 2 - a[1]) * vy) / len2));
-            const lx = a[0] + u * vx, ly = a[1] + u * vy;
-            const onMap = lx > 24 && lx < width - 24 && ly > 12 && ly < height - 6;
-            return (
-              <G key={front.id}>
-                <Path
-                  d={`M ${a[0].toFixed(1)} ${a[1].toFixed(1)} L ${b[0].toFixed(1)} ${b[1].toFixed(1)}`}
-                  stroke={theme.accent}
-                  strokeWidth={2}
-                  strokeDasharray="9 6"
-                  strokeLinecap="round"
-                  opacity={0.75}
-                />
-                {onMap ? (
-                  <>
-                    <SvgText x={lx} y={ly - 5} fontSize={10} fontFamily="Courier" fontWeight="bold" textAnchor="middle"
-                      stroke={theme.background} strokeWidth={3} fill={theme.background}>{front.label}</SvgText>
-                    <SvgText x={lx} y={ly - 5} fontSize={10} fontFamily="Courier" fontWeight="bold" textAnchor="middle"
-                      fill={theme.accent}>{front.label}</SvgText>
-                  </>
-                ) : null}
-              </G>
-            );
-          })}
-          <G transform={`translate(${tx}, ${ty}) scale(${zoom})`}>
-            {tidePick ? null : stationLayouts.map(L => renderStation(L, nudges[L.station.id] ?? { dx: 0, dy: 0 }, nudges[`${L.station.id}:deg`] ?? { dx: 0, dy: 0 }))}
-          </G>
-          {tidePick && !pickIsland && (() => {
-            const isls = PICK_ISLANDS.filter(isl => tidePick.stations.some(st => st.island === isl.name)).map(isl => {
-              const B = islandBase(isl.name);
-              const bx0 = B.x0, by0 = B.y0, bx1 = B.x1, by1 = B.y1;
-              const x0 = bx0 * zoom + tx, y0 = by0 * zoom + ty, x1 = bx1 * zoom + tx, y1 = by1 * zoom + ty;
-              // Lanai's label goes beside it: above would sit on Molokai.
-              return isl.labelLeft
-                ? { isl, x0, y0, x1, y1, lx: x0 - 8, ly: (y0 + y1) / 2 + 5, anchor: 'end' as const }
-                : { isl, x0, y0, x1, y1, lx: (x0 + x1) / 2, ly: y0 - 6, anchor: 'middle' as const };
-            });
-            const nudges = resolveOverlaps(
-              isls.map(I => ({ id: I.isl.name, fixed: [], movable: [textBox(I.lx, I.ly, I.isl.label, 14, I.anchor, 2)] })),
-              { bounds: { x0: 4, y0: 40, x1: width - 4, y1: height - 4 }, gap: 6 },
-            );
-            return isls.map(I => {
-              const n = nudges[I.isl.name] ?? { dx: 0, dy: 0 };
-              return (
-                <G key={I.isl.name} onPress={() => setPickIsland(I.isl.name)}>
-                  <Rect x={I.x0 - 8} y={I.y0 - 8} width={I.x1 - I.x0 + 16} height={I.y1 - I.y0 + 16} fill="transparent" />
-                  <SvgText x={I.lx + n.dx} y={I.ly + n.dy} fontSize={14} letterSpacing={2} fontFamily="Courier" fontWeight="bold" fill={theme.accent} textAnchor={I.anchor}>{I.isl.label}</SvgText>
-                </G>
-              );
-            });
-          })()}
-          {tidePick && pickIsland && (() => {
+  // Picker layers: laid out at the picker's opening view, then scaled to the
+  // current pinch/pan so they move as one image.
+  const R = pickRef ?? view;
+  const pk = zoom / R.zoom;
+  const pickT = `translate(${tx - R.tx * pk}, ${ty - R.ty * pk}) scale(${pk})`;
+
+  // The island view's dots and labels: laid out once per island and reading,
+  // not on every pinch frame.
+  const pickIslandLayer = useMemo(() => {
+            if (!tidePick || !pickIsland) return null;
+
             const toScreen = (lon: number, lat: number): [number, number] => {
               const [bx, by] = projectCoast(lon, lat);
-              return [bx * zoom + tx, by * zoom + ty];
+              return [bx * R.zoom + R.tx, by * R.zoom + R.ty];
             };
             const rings = Object.values(ISLAND_COAST).map(r => r.map(([lo, la]) => toScreen(lo, la)));
             const ownRing = (ISLAND_COAST[pickIsland] ?? []).map(([lo, la]) => toScreen(lo, la));
-            const onLand = (x: number, y: number) => rings.some(r => pointInRing(r, x, y));
+            const boxes = rings.map(r => {
+              let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+              for (const [x, y] of r) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+              return { x0, y0, x1, y1 };
+            });
+            const onLand = (x: number, y: number) => rings.some((r, i) => {
+              const B = boxes[i];
+              return x >= B.x0 && x <= B.x1 && y >= B.y0 && y <= B.y1 && pointInRing(r, x, y);
+            });
             // Gauges placed first so they get the best spots.
             const sts = tidePick.stations.filter(st => st.island === pickIsland)
               .sort((p, q) => Number(!!p.predicted) - Number(!!q.predicted));
@@ -761,7 +684,125 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
                 </G>
               );
             });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickIsland, pickRef, gaugeNow, tidePick?.selectedId, tidePick?.gpsMode, theme, width, height]);
+  // Coastlines for the island view, built once per island.
+  const pickCoast = useMemo(() => {
+    if (!tidePick || !pickIsland) return null;
+    return Object.entries(ISLAND_COAST).map(([name, ring]) => {
+      const d = ring.map(([lo, la], k) => {
+        const [bx, by] = projectCoast(lo, la);
+        return `${k ? 'L' : 'M'} ${(bx * R.zoom + R.tx).toFixed(1)} ${(by * R.zoom + R.ty).toFixed(1)}`;
+      }).join(' ');
+      const own = name === pickIsland;
+      return <Path key={`coast${name}`} d={d + ' Z'} stroke={theme.accent} strokeWidth={own ? 2.5 : 1.5} opacity={own ? 1 : 0.35} strokeLinejoin="round" fill="none" />;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickIsland, pickRef, theme]);
+
+  return (
+    <GestureDetector gesture={gesture}>
+      <View
+        style={{ width, height, backgroundColor: theme.background, overflow: 'hidden' }}
+        onTouchStart={e => {
+          if (!isHistorical || e.nativeEvent.touches.length !== 1) {
+            closeSwipeStartY.current = null;
+            return;
+          }
+          closeSwipeStartY.current = e.nativeEvent.touches[0].pageY;
+          closeSwipeTriggered.current = false;
+        }}
+        onTouchMove={e => {
+          if (!isHistorical || closeSwipeTriggered.current || closeSwipeStartY.current === null) return;
+          if (e.nativeEvent.touches.length !== 1) return;
+          const dy = e.nativeEvent.touches[0].pageY - closeSwipeStartY.current;
+          if (dy >= 28) {
+            closeSwipeTriggered.current = true;
+            onSwipeDown?.();
+          }
+        }}
+        onTouchEnd={() => {
+          closeSwipeStartY.current = null;
+          closeSwipeTriggered.current = false;
+        }}
+      >
+        <Svg width={width} height={height}>
+          {/* Island outlines: vector paths traced from the reference art, scaled
+              live with zoom so they never pixelate */}
+          {tidePick && pickIsland ? (
+            // Zoomed on one island: its real coastline, neighbours faint.
+            <G transform={pickT}>{pickCoast}</G>
+          ) : (
+            <G transform={`translate(${tx + offX * zoom}, ${ty + offY * zoom}) scale(${(zoom * mapW) / ISLAND_REF_W})`}>
+              {ISLAND_PATHS.map((d, i) => (
+                <Path key={i} d={d} fill={theme.accent} fillRule="evenodd" />
+              ))}
+            </G>
+          )}
+          {!tidePick && swellFronts.map(front => {
+            const [a, b] = front.ends.map(pt => {
+              const [bx, by] = projectBase(pt.lon, pt.lat);
+              return [bx * zoom + tx, by * zoom + ty];
+            });
+            // Label where the line passes closest to the middle of the map.
+            const vx = b[0] - a[0], vy = b[1] - a[1];
+            const len2 = vx * vx + vy * vy || 1;
+            const u = Math.max(0, Math.min(1, ((width / 2 - a[0]) * vx + (height / 2 - a[1]) * vy) / len2));
+            const lx = a[0] + u * vx, ly = a[1] + u * vy;
+            const onMap = lx > 24 && lx < width - 24 && ly > 12 && ly < height - 6;
+            return (
+              <G key={front.id}>
+                <Path
+                  d={`M ${a[0].toFixed(1)} ${a[1].toFixed(1)} L ${b[0].toFixed(1)} ${b[1].toFixed(1)}`}
+                  stroke={theme.accent}
+                  strokeWidth={2}
+                  strokeDasharray="9 6"
+                  strokeLinecap="round"
+                  opacity={0.75}
+                />
+                {onMap ? (
+                  <>
+                    <SvgText x={lx} y={ly - 5} fontSize={10} fontFamily="Courier" fontWeight="bold" textAnchor="middle"
+                      stroke={theme.background} strokeWidth={3} fill={theme.background}>{front.label}</SvgText>
+                    <SvgText x={lx} y={ly - 5} fontSize={10} fontFamily="Courier" fontWeight="bold" textAnchor="middle"
+                      fill={theme.accent}>{front.label}</SvgText>
+                  </>
+                ) : null}
+              </G>
+            );
+          })}
+          <G transform={`translate(${tx}, ${ty}) scale(${zoom})`}>
+            {tidePick ? null : stationLayouts.map(L => renderStation(L, nudges[L.station.id] ?? { dx: 0, dy: 0 }, nudges[`${L.station.id}:deg`] ?? { dx: 0, dy: 0 }))}
+          </G>
+          <G transform={pickT}>
+          {tidePick && !pickIsland && (() => {
+            const isls = PICK_ISLANDS.filter(isl => tidePick.stations.some(st => st.island === isl.name)).map(isl => {
+              const B = islandBase(isl.name);
+              const bx0 = B.x0, by0 = B.y0, bx1 = B.x1, by1 = B.y1;
+              const x0 = bx0 * R.zoom + R.tx, y0 = by0 * R.zoom + R.ty, x1 = bx1 * R.zoom + R.tx, y1 = by1 * R.zoom + R.ty;
+              // Lanai's label goes beside it: above would sit on Molokai.
+              return isl.labelLeft
+                ? { isl, x0, y0, x1, y1, lx: x0 - 8, ly: (y0 + y1) / 2 + 5, anchor: 'end' as const }
+                : { isl, x0, y0, x1, y1, lx: (x0 + x1) / 2, ly: y0 - 6, anchor: 'middle' as const };
+            });
+            const nudges = resolveOverlaps(
+              isls.map(I => ({ id: I.isl.name, fixed: [], movable: [textBox(I.lx, I.ly, I.isl.label, 14, I.anchor, 2)] })),
+              { bounds: { x0: 4, y0: 40, x1: width - 4, y1: height - 4 }, gap: 6 },
+            );
+            return isls.map(I => {
+              const n = nudges[I.isl.name] ?? { dx: 0, dy: 0 };
+              return (
+                <G key={I.isl.name} onPress={() => setPickIsland(I.isl.name)}>
+                  <Rect x={I.x0 - 8} y={I.y0 - 8} width={I.x1 - I.x0 + 16} height={I.y1 - I.y0 + 16} fill="transparent" />
+                  <SvgText x={I.lx + n.dx} y={I.ly + n.dy} fontSize={14} letterSpacing={2} fontFamily="Courier" fontWeight="bold" fill={theme.accent} textAnchor={I.anchor}>{I.isl.label}</SvgText>
+                </G>
+              );
+            });
           })()}
+          </G>
+          <G transform={pickT}>
+          {pickIslandLayer}
+          </G>
         </Svg>
         {tidePick ? (
           <View style={{ position: 'absolute', top: 6, left: 12, right: 12, flexDirection: 'row', justifyContent: 'space-between' }}>
