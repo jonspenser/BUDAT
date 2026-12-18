@@ -215,19 +215,22 @@ export default function TideChart({ predictions, width, height, theme, dayOffset
 
         {/* Hilo markers: dotted vertical line + time + height labels */}
         {hiloMarkers.map((m, i) => {
-          // Stagger a label that would collide with the previous marker's label.
-          const prev = hiloMarkers[i - 1];
-          const prevBumped = i >= 2 && prev && m.x - hiloMarkers[i - 2].x < 36;
-          const bump = prev && m.x - prev.x < 36 && !prevBumped ? 22 : 0;
+          // Labels sit inside the curve: under a high tide's peak, above a low
+          // tide's trough.
           const cx = PAD_LEFT + m.x;
           const cy = PAD_TOP + m.y;
-          const isHigh = m.type === 'H';
-          // Labels sit inside the curve: under a high tide's peak, above a low
-          // tide's trough. That keeps them clear of the TODAY / TOMORROW labels
-          // at the top and the hour labels at the bottom.
-          const up = !isHigh;
-          const labelY = (up ? cy - 10 : cy + 18) + (up ? -bump : bump);
-          const htLabelY = (up ? cy - 20 : cy + 28) + (up ? -bump : bump);
+          const up = m.type !== 'H';
+          // Stagger a label that would collide with the previous same-side label.
+          const prev = hiloMarkers.slice(0, i).reverse().find(p => p.type === m.type);
+          const bump = prev && m.x - prev.x < 36 ? 22 : 0;
+          // Never let a label reach the TODAY / TOMORROW row at the top
+          // (baseline y=12) or the hour labels at the bottom.
+          const TOP_MIN = 26;
+          const BOTTOM_MAX = CHART_HEIGHT - 16;
+          const htLabelY = up
+            ? Math.max(cy - 20 - bump, TOP_MIN)
+            : Math.min(cy + 28 + bump, BOTTOM_MAX);
+          const labelY = htLabelY + (up ? 10 : -10);
           return (
             <React.Fragment key={i}>
 <SvgText x={cx} y={htLabelY} fontSize={9} fontFamily="Courier" fill={theme.accent} textAnchor="middle" fontWeight="700">
