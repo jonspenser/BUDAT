@@ -737,7 +737,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
         {tidePick ? (
           <View style={{ position: 'absolute', top: 6, left: 12, right: 12, flexDirection: 'row', justifyContent: 'space-between' }}>
             <Pressable onPress={tidePick.onGPS} style={{ borderWidth: 1, borderColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: tidePick.gpsMode ? theme.accentDim : theme.background }}>
-              <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>PRECISE LOCATION</Text>
+              <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>CHOOSE LOCATION</Text>
             </Pressable>
             <Pressable onPress={pickIsland ? () => setPickIsland(null) : tidePick.onClose} style={{ borderWidth: 1, borderColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: theme.background }}>
               <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>{pickIsland ? '‹ ISLANDS' : 'CLOSE'}</Text>
