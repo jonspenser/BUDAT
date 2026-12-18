@@ -426,7 +426,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
       ? (isHistorical ? (historicalLoading ? '···' : 'NO DATA') : 'OFFLINE')
       : formatHeight(sourceHeight ?? null);
     const pStr = offline ? '' : formatPeriod(sourcePeriod ?? null);
-    const ts   = offline || isHistorical ? '' : formatHawaiiTime(d!.timestamp);
+    const ts   = offline || isHistorical ? '' : `${d!.projected ? 'EST ' : ''}${formatHawaiiTime(d!.timestamp)}`;
     const extras: ExtraLine[] = [];
     if (ts && !d?.projected) {
       const tr = swellTrend(nearshoreHistory?.[station.id]);

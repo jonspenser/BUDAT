@@ -330,3 +330,50 @@ export function forSpeech(text: string): string {
     .replace(/\bbuoy\b/gi, 'boo-ee')
     .replace(/\bBUDAT\b/gi, 'boo-dat');
 }
+
+// ── Projected readings for offline island buoys (map setting) ────────────────
+
+/** NW buoy → Waimea height ratio (database: Waimea peak ≈ 0.75–0.80 × NW buoy peak). */
+const NW_TO_WAIMEA_RATIO = 0.78;
+
+/**
+ * Estimated current reading for an island buoy (Hanalei, Pauwela, Hilo) from Waimea,
+ * or from the NW buoy for Kauai (which sees swell before Waimea), using the measured
+ * lags and height ratios above. Returns null when the source buoy has no fresh data
+ * or the island has no ratio. Marked projected: true.
+ */
+export function projectIslandBuoy(
+  buoyId: string,
+  rows: Record<string, BuoyReading[] | undefined>,
+  islands: Island[],
+  now: number = Date.now(),
+): BuoyReading | null {
+  const island = islands.find(i => i.buoyId === buoyId);
+  if (!island || buoyId === WAIMEA) return null;
+  const rel = FROM_WAIMEA[island.id];
+  if (rel.ratio == null) return null;
+
+  let src: Point | null = null;
+  let ratio = rel.ratio;
+  if (rel.lagH > 0) {
+    const wm = toPoints(rows[WAIMEA]);
+    if (!isFresh(wm, now)) return null;
+    src = readingAt(wm, now - rel.lagH * HOUR) ?? null;
+  } else {
+    const nw = toPoints(rows[NW_BUOY]);
+    if (!isFresh(nw, now)) return null;
+    const dir = nw[nw.length - 1].dir;
+    const leadH = nwToWaimeaH(dir) + rel.lagH; // hours from NW buoy to this island
+    if (leadH <= 0) return null;
+    src = readingAt(nw, now - leadH * HOUR) ?? null;
+    ratio = NW_TO_WAIMEA_RATIO * rel.ratio;
+  }
+  if (!src) return null;
+  const m = (src.ft * ratio) / M_TO_FT;
+  return {
+    stationId: buoyId, timestamp: new Date(now),
+    WVHT: m, SwH: m, SwP: src.period, SwD: src.dir, MWD: src.dir, DPD: src.period,
+    WWH: null, WWD: null, WDIR: null, WSPD: null, GST: null, ATMP: null, WTMP: null, PRES: null,
+    projected: true,
+  };
+}

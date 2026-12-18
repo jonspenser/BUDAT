@@ -48,6 +48,7 @@ import HawaiiMap, { BuoyDisplayOptions } from '../components/HawaiiMap';
 import { router } from 'expo-router';
 import { ISLANDS, IslandId } from '../constants/islands';
 import { useHomeIsland } from '../hooks/useHomeIsland';
+import { projectIslandBuoy } from '../utils/swellUpdate';
 import BuoyReadingsPanel from '../components/BuoyReadingsPanel';
 import { syncWidgetTideStation } from '../utils/widgetSync';
 import HistoricalDateEntry, { HistoricalDate } from '../components/HistoricalDateEntry';
@@ -66,6 +67,7 @@ const WIND_ARROW = 40;
 const MAP_DISPLAY_KEY = '@budat/map_display/v1';
 const GPS_MODE_KEY = '@budat/gps_mode/v1';
 const PRECISE_TIDE_KEY = '@budat/precise_tide/v1';
+const PROJECT_OFFLINE_KEY = '@budat/project_offline/v1';
 const DEFAULT_MAP_DISPLAY: BuoyDisplayOptions = { title: true, time: true, swell: true, degrees: true, arrows: true, dataSource: 'swell' };
 
 function arrowPoints(cx: number, cy: number, size: number, travelDeg: number): string {
@@ -1400,7 +1402,30 @@ export default function HomeScreen() {
   const nearshoreIds = useMemo(() => NEARSHORE_STATIONS.map(s => s.id), []);
   const { data: historicalData, loading: historicalLoading, progress: historicalLoadProgress } =
     useHistoricalData(nearshoreIds, historicalMode ? historicalQueryDate : null);
-  const displayedNearshoreData = historicalMode && historicalQueryDate ? historicalData : nearshoreData;
+  // Optional: offline island buoys (Hanalei, Pauwela, Hilo) show a projected
+  // reading estimated from Waimea / the NW buoy (see projectIslandBuoy).
+  const [projectOffline, setProjectOffline] = useState(false);
+  useEffect(() => {
+    AsyncStorage.getItem(PROJECT_OFFLINE_KEY).then(v => setProjectOffline(v === '1')).catch(() => {});
+  }, []);
+  const toggleProjectOffline = useCallback(() => {
+    setProjectOffline(cur => {
+      AsyncStorage.setItem(PROJECT_OFFLINE_KEY, cur ? '0' : '1').catch(() => {});
+      return !cur;
+    });
+  }, []);
+  const liveNearshoreData = useMemo(() => {
+    if (!projectOffline) return nearshoreData;
+    const out = { ...nearshoreData };
+    for (const id of ['51208', '51205', '51206']) {
+      const r = out[id];
+      if (r && !isOffline(r.timestamp)) continue;
+      const est = projectIslandBuoy(id, nearshoreHistory, ISLANDS);
+      if (est) out[id] = est;
+    }
+    return out;
+  }, [projectOffline, nearshoreData, nearshoreHistory]);
+  const displayedNearshoreData = historicalMode && historicalQueryDate ? historicalData : liveNearshoreData;
   const selectedBuoyAlert = buoyAlerts.find(alert => alert.stationId === selectedAlertBuoyId)
     ?? defaultBuoyAlert(selectedAlertBuoyId);
   const updateSelectedBuoyAlert = useCallback((update: Partial<BuoyAlertConfig>) => {
@@ -2006,6 +2031,19 @@ export default function HomeScreen() {
                   </Text>
                 </TouchableOpacity>
               ))}
+            </View>
+
+            <Text style={[styles.settingsLabel, { color: theme.accent, marginTop: 24 }]}>PROJECTED READINGS</Text>
+            <Text style={[styles.settingsHelp, { color: theme.muted }]}>When Hanalei, Pauwela or Hilo is offline, show an estimate from Waimea (or the NW buoy for Hanalei), marked ★ and EST on the map.</Text>
+            <View style={styles.islandRow}>
+              <TouchableOpacity
+                style={[styles.islandChip, { borderColor: theme.accent }, projectOffline && { backgroundColor: theme.accent }]}
+                onPress={toggleProjectOffline}
+              >
+                <Text style={[styles.islandChipText, { color: projectOffline ? theme.background : theme.accent }]}>
+                  {projectOffline ? 'ON' : 'OFF'}
+                </Text>
+              </TouchableOpacity>
             </View>
             <View style={{ height: 24 }} />
 
