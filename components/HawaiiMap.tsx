@@ -428,7 +428,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     const pStr = offline ? '' : formatPeriod(sourcePeriod ?? null);
     const ts   = offline || isHistorical ? '' : formatHawaiiTime(d!.timestamp);
     const extras: ExtraLine[] = [];
-    if (station.id === '51201' && ts && !d?.projected) {
+    if (ts && !d?.projected) {
       const tr = swellTrend(nearshoreHistory?.[station.id]);
       if (tr) extras.push({ text: TREND_WORD[tr], color: tr === 'flat' ? null : TREND_COLORS[tr], bold: true, trend: tr, isTime: false });
     }
@@ -491,15 +491,19 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
       labelAnchor = 'middle';
     }
 
-    // Extra Waimea lines: island arrival time and trend.
+    // Trend line (every live buoy): at the top of the label stack (directly above
+    // the time when the time is on top, as at Waimea); below it for bottom and
+    // side labels.
     const extraGap = 11 * zs;
     let extraYs: number[] = [];
     if (extras.length) {
-      if (station.timeTop && !station.labelSide) {
-        // Top→bottom: trend, Waimea time, name.
-        extraYs = extras.map((_, i) => tsY - (i + 1) * extraGap);
+      const stackYs = [nameY, dataY, tsY];
+      if (station.labelSide) {
+        extraYs = extras.map((_, i) => Math.max(...stackYs) + (i + 1) * extraGap);
+      } else if (isBottom) {
+        extraYs = extras.map((_, i) => Math.max(...stackYs) + (i + 1) * extraGap);
       } else {
-        extraYs = extras.map((_, i) => tsY + (i + 1) * extraGap);
+        extraYs = extras.map((_, i) => Math.min(...stackYs) - (i + 1) * extraGap);
       }
     }
     const allYs = [nameY, dataY, tsY, degY, arrowCY - arrowLen / 2, arrowCY + arrowLen / 2, y, ...extraYs];
