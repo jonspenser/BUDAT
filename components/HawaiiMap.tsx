@@ -433,7 +433,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     const tr = ts ? swellTrend(nearshoreHistory?.[station.id]) : null;
     if (tr) extras.push({ kind: 'trend', text: '', color: tr === 'flat' ? null : TREND_COLORS[tr], trend: tr });
     const peak = !isHistorical ? peakTimes?.[station.id]?.text : undefined;
-    if (peak) extras.push({ kind: 'peak', text: d?.projected && peak.startsWith('PEAK ') && !peak.includes('~') && peak !== 'PEAK SOON' ? peak.replace('PEAK ', 'PEAK ~') : peak, color: null, trend: null });
+    if (peak) extras.push({ kind: 'peak', text: d?.projected && peak.startsWith('PEAK ') && !peak.includes('~') && peak !== 'PEAK NOW' ? peak.replace('PEAK ', 'PEAK ~') : peak, color: null, trend: null });
     const dir = offline ? null : (sourceDirection ?? null);
     const travelDeg = dir !== null ? (dir + 180) % 360 : null;
     const dirLabel = dir !== null ? `${Math.round(dir)}°` : '';

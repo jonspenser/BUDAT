@@ -1459,7 +1459,7 @@ export default function HomeScreen() {
     const now = Date.now();
     const labels = peakLabels(nearshoreHistory, ISLANDS, now, shiftH);
     // Swell reaches the buoys in order: NW → Hanalei → Waimea → Pauwela → Hilo.
-    // Only the first buoy that's still rising says PEAK SOON; each buoy after it
+    // Only the first buoy that's still rising says PEAK NOW; each buoy after it
     // gets a time no earlier than the one before it plus the measured lag.
     const nwRows = nearshoreHistory['51001'];
     const last = (rows?: BuoyReading[]) => (rows?.length ? rows[rows.length - 1] : null);
@@ -1484,10 +1484,10 @@ export default function HomeScreen() {
       if (rising && L && (L.text.startsWith('PEAKED') || (L.t != null && L.t <= now + 30 * 60_000))) {
         if (!soonUsed) {
           // First buoy still rising past its projection: re-estimate from how its own
-          // rise is leveling off. PEAK SOON only when that's within the next hour.
+          // rise is leveling off. PEAK NOW only when that's within the next hour.
           soonUsed = true;
           const rev = revisedPeak(liveNearshoreHistory[id], now);
-          const text = rev == null ? 'BUILDING' : rev <= now + 3600_000 ? 'PEAK SOON' : `PEAK ~${peakClock(rev, now)}`;
+          const text = rev == null ? 'BUILDING' : rev <= now + 3600_000 ? 'PEAK NOW' : `PEAK ~${peakClock(rev, now)}`;
           labels[id] = { ...L, text, t: rev };
           prev = { t: rev ?? now + 2 * 3600_000, lag };
           continue;
