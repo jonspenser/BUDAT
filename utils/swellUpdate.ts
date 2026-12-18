@@ -35,6 +35,21 @@ const FROM_WAIMEA: Record<IslandId, { lagH: number; ratio: number | null }> = {
 
 const NW_TO_WAIMEA_H: Record<string, number> = { N: 4, NNW: 8, NW: 9, WNW: 11.5 };
 
+// Swell groups travel at about 0.78 × period m/s in deep water, so travel time between
+// buoys scales with 1/period. The lags above are averages for swells peaking around
+// 15 s (Jon's database: NW-sector Waimea lead 10.8 h at 13 s, 8.3 h at 15 s, 7.0 h at 18 s).
+// Scale them by the source buoy's current period, so a swell fading to 12 s late in its
+// life is timed as the slower swell it has become.
+const REF_PERIOD_S = 15;
+function periodScale(periodS: number | null | undefined): number {
+  if (periodS == null || !(periodS > 0)) return 1;
+  return Math.max(0.6, Math.min(1.8, REF_PERIOD_S / periodS));
+}
+function latestPeriod(pts: Point[]): number | null {
+  for (let i = pts.length - 1; i >= 0 && i >= pts.length - 4; i--) if (pts[i].period != null) return pts[i].period;
+  return null;
+}
+
 // ── Readings helpers ─────────────────────────────────────────────────────────
 
 interface Point { t: number; ft: number; period: number | null; dir: number | null }
@@ -241,7 +256,7 @@ export function buildSwellUpdate(
       );
     } else if (wmOk && rel.ratio != null) {
       // Work backwards from Waimea: the island sees what Waimea saw lagH hours ago.
-      const lagMs = Math.max(0, rel.lagH) * HOUR;
+      const lagMs = Math.max(0, rel.lagH) * periodScale(latestPeriod(wm)) * HOUR;
       const src = readingAt(wm, now - lagMs) ?? wmNow!;
       estimated = true;
       lines.push(
@@ -266,7 +281,7 @@ export function buildSwellUpdate(
 
   // Peak timing at Waimea
   const nwDir = nwNow?.dir ?? wmNow?.dir ?? null;
-  const leadH = NW_TO_WAIMEA_H[sector16(nwDir)] ?? 9;
+  const leadH = (NW_TO_WAIMEA_H[sector16(nwDir)] ?? 9) * periodScale(latestPeriod(nw));
   let waimea: PeakGuess = { kind: 'none' };
   const wmPeak = wmOk ? pastPeak(wm) : null;
   const nwPeak = nwOk ? pastPeak(nw) : null;
@@ -292,7 +307,7 @@ export function buildSwellUpdate(
     const own = island.buoyId ? toPoints(rowsByStation[island.buoyId]) : [];
     const ownPeak = isFresh(own, now) ? pastPeak(own) : null;
     if (ownPeak) isl = { kind: 'past', t: ownPeak.t };
-    else isl = shift(waimea, rel.lagH);
+    else isl = shift(waimea, rel.lagH * periodScale(latestPeriod(wm)));
     const where = island.id === 'kauai' ? 'Hanalei' : island.id === 'bigisland' ? 'The Hilo side of the Big Island' : `${island.name}'s north shore`;
     const p = peakPhrase(where, isl, now);
     if (p) out.push(p);
@@ -314,13 +329,13 @@ export function stationsFor(island: Island): string[] {
 // ── Arrival-time helpers for the map (added for the map's island arrival line) ──
 
 /** Measured hours from Waimea's peak to the island's (negative = island sees it first). */
-export function islandLagFromWaimeaH(id: IslandId): number {
-  return FROM_WAIMEA[id].lagH;
+export function islandLagFromWaimeaH(id: IslandId, periodS?: number | null): number {
+  return FROM_WAIMEA[id].lagH * periodScale(periodS);
 }
 
 /** Measured hours from the NW buoy (51001) to Waimea, by swell direction sector. */
-export function nwToWaimeaH(dirDeg: number | null): number {
-  return NW_TO_WAIMEA_H[sector16(dirDeg)] ?? 9;
+export function nwToWaimeaH(dirDeg: number | null, periodS?: number | null): number {
+  return (NW_TO_WAIMEA_H[sector16(dirDeg)] ?? 9) * periodScale(periodS);
 }
 
 /** Respell words the iPhone voice says wrong ("buoy" → BOO-ee, "BUDAT" → boo-dat). Spoken text only. */
@@ -358,12 +373,13 @@ export function projectIslandBuoy(
   if (rel.lagH > 0) {
     const wm = toPoints(rows[WAIMEA]);
     if (!isFresh(wm, now)) return null;
-    src = readingAt(wm, now - rel.lagH * HOUR) ?? null;
+    src = readingAt(wm, now - rel.lagH * periodScale(latestPeriod(wm)) * HOUR) ?? null;
   } else {
     const nw = toPoints(rows[NW_BUOY]);
     if (!isFresh(nw, now)) return null;
     const dir = nw[nw.length - 1].dir;
-    const leadH = nwToWaimeaH(dir) + rel.lagH; // hours from NW buoy to this island
+    const sc = periodScale(latestPeriod(nw));
+    const leadH = nwToWaimeaH(dir) * sc + rel.lagH * sc; // hours from NW buoy to this island
     if (leadH <= 0) return null;
     src = readingAt(nw, now - leadH * HOUR) ?? null;
     ratio = NW_TO_WAIMEA_RATIO * rel.ratio;
@@ -398,12 +414,12 @@ export function projectIslandHistory(
   let ratio = rel.ratio;
   if (rel.lagH > 0) {
     srcRows = rows[WAIMEA];
-    leadH = rel.lagH;
+    leadH = rel.lagH * periodScale(latestPeriod(toPoints(srcRows)));
   } else {
     srcRows = rows[NW_BUOY];
     const pts = toPoints(srcRows);
     if (!pts.length) return [];
-    leadH = nwToWaimeaH(pts[pts.length - 1].dir) + rel.lagH;
+    leadH = (nwToWaimeaH(pts[pts.length - 1].dir) + rel.lagH) * periodScale(latestPeriod(pts));
     ratio = NW_TO_WAIMEA_RATIO * rel.ratio;
   }
   if (!srcRows || leadH <= 0) return [];
@@ -455,7 +471,8 @@ export function peakLabels(
   const nwPeak = nwOk ? pastPeak(nw) : null;
   const wmPeak = wmOk ? pastPeak(wm) : null;
   const nwTrend = nwOk ? trendOf(nw, now) : null;
-  const leadH = NW_TO_WAIMEA_H[sector16(nw[nw.length - 1]?.dir ?? wm[wm.length - 1]?.dir ?? null)] ?? 9;
+  const leadH = (NW_TO_WAIMEA_H[sector16(nw[nw.length - 1]?.dir ?? wm[wm.length - 1]?.dir ?? null)] ?? 9) * periodScale(latestPeriod(nw));
+  const wmScale = periodScale(latestPeriod(wm));
 
   let waimea: PeakGuess = { kind: 'none' };
   if (wmPeak) waimea = { kind: 'past', t: wmPeak.t };
@@ -473,7 +490,7 @@ export function peakLabels(
     if (!isl.buoyId || isl.buoyId === WAIMEA) continue;
     const own = toPoints(rowsByStation[isl.buoyId]);
     const ownPeak = isFresh(own, now) ? pastPeak(own) : null;
-    set(isl.buoyId, ownPeak ? { kind: 'past', t: ownPeak.t } : shift(waimea, FROM_WAIMEA[isl.id].lagH));
+    set(isl.buoyId, ownPeak ? { kind: 'past', t: ownPeak.t } : shift(waimea, FROM_WAIMEA[isl.id].lagH * wmScale));
   }
   // Any other buoy: only its own clear past peak.
   for (const [id, rows] of Object.entries(rowsByStation)) {

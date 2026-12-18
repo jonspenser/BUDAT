@@ -1462,13 +1462,18 @@ export default function HomeScreen() {
     // Only the first buoy that's still rising says PEAK SOON; each buoy after it
     // gets a time no earlier than the one before it plus the measured lag.
     const nwRows = nearshoreHistory['51001'];
-    const nwDir = nwRows?.length ? (nwRows[nwRows.length - 1].SwD ?? nwRows[nwRows.length - 1].MWD) : null;
+    const last = (rows?: BuoyReading[]) => (rows?.length ? rows[rows.length - 1] : null);
+    const nwLast = last(nwRows), wmLast = last(nearshoreHistory['51201']);
+    const nwDir = nwLast ? (nwLast.SwD ?? nwLast.MWD) : null;
+    // Lags scale with each source buoy's current period (slower, shorter-period swell late in a swell).
+    const nwPer = nwLast ? (nwLast.SwP ?? nwLast.DPD) : null;
+    const wmPer = wmLast ? (wmLast.SwP ?? wmLast.DPD) : null;
     const chain: [string, number][] = [
-      ['51001', -nwToWaimeaH(nwDir)],
-      ['51208', islandLagFromWaimeaH('kauai')],
+      ['51001', -nwToWaimeaH(nwDir, nwPer)],
+      ['51208', islandLagFromWaimeaH('kauai', wmPer)],
       ['51201', 0],
-      ['51205', islandLagFromWaimeaH('maui')],
-      ['51206', islandLagFromWaimeaH('bigisland')],
+      ['51205', islandLagFromWaimeaH('maui', wmPer)],
+      ['51206', islandLagFromWaimeaH('bigisland', wmPer)],
     ];
     let prev = null as { t: number; lag: number } | null;
     let soonUsed = false;
@@ -1478,9 +1483,13 @@ export default function HomeScreen() {
       const floor: number | null = prev ? prev.t + (lag - prev.lag) * 3600_000 : null;
       if (rising && L && (L.text.startsWith('PEAKED') || (L.t != null && L.t <= now + 30 * 60_000))) {
         if (!soonUsed) {
+          // First buoy still rising past its projection: re-estimate from how its own
+          // rise is leveling off. PEAK SOON only when that's within the next hour.
           soonUsed = true;
-          labels[id] = { ...L, text: 'PEAK SOON' };
-          prev = { t: revisedPeak(liveNearshoreHistory[id], now) ?? now + 3600_000, lag };
+          const rev = revisedPeak(liveNearshoreHistory[id], now);
+          const text = rev == null ? 'BUILDING' : rev <= now + 3600_000 ? 'PEAK SOON' : `PEAK ~${peakClock(rev, now)}`;
+          labels[id] = { ...L, text, t: rev };
+          prev = { t: rev ?? now + 2 * 3600_000, lag };
           continue;
         }
         const t = Math.max(floor ?? now + 3600_000, now + 3600_000);
