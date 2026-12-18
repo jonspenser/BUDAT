@@ -1956,7 +1956,7 @@ export default function HomeScreen() {
       <Modal visible={needsIslandChoice} transparent animationType="fade" onRequestClose={() => selectIsland(homeIsland)}>
         <View style={styles.islandPickBackdrop}>
           <View style={[styles.islandPickCard, { backgroundColor: theme.background, borderColor: theme.accent }]}>
-            <Text style={[styles.settingsLabel, { color: theme.accent, textAlign: 'center' }]}>WHICH ISLAND ARE YOU ON?</Text>
+            <Text style={[styles.settingsLabel, { color: theme.accent, textAlign: 'center' }]}>CHOOSE ISLAND</Text>
             <Text style={[styles.settingsHelp, { color: theme.muted, textAlign: 'center' }]}>
               BUDAT will show when swell reaches your island. You can change this later in Settings.
             </Text>
