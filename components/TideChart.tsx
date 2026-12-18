@@ -217,7 +217,9 @@ export default function TideChart({ predictions, width, height, theme, dayOffset
         {hiloMarkers.map((m, i) => {
           // Labels sit inside the curve: under a high tide's peak, above a low
           // tide's trough.
-          const cx = PAD_LEFT + m.x;
+          // Keep the label's text inside the chart at either end.
+          const halfW = Math.max(m.htLabel.length * 9, m.timeLabel.length * 8) * 0.3 + 1;
+          const cx = Math.min(Math.max(PAD_LEFT + m.x, halfW), width - halfW);
           const cy = PAD_TOP + m.y;
           const up = m.type !== 'H';
           // Stagger a label that would collide with the previous same-side label.

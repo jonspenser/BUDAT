@@ -10,6 +10,7 @@ import { ISLAND_PATHS, ISLAND_REF_W } from '../constants/islandPaths';
 import { BuoyReading } from '../hooks/useBuoyData';
 import { formatHeight, formatPeriod, formatHawaiiTime, isOffline } from '../constants/formatters';
 import { Theme } from '../constants/colors';
+import { Box, LabelGroup, Nudge, resolveOverlaps, segmentBoxes, textBox } from '../utils/labelLayout';
 
 // Reference image natural dimensions (island paths are traced in this space)
 const IMG_W = 1500;
@@ -97,6 +98,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
   viewRef.current = view;
   const gestureStart = useRef({ zoom: 1, tx: 0, ty: 0, fx: 0, fy: 0 });
   const closeSwipeStartY = useRef<number | null>(null);
+  const lastNudges = useRef<Record<string, Nudge>>({});
   const closeSwipeTriggered = useRef(false);
   const longPressedBuoyId = useRef<string | null>(null);
   const dragStartOffset = useRef<Partial<Record<MovableBuoyItem, { x: number; y: number }>>>({});
@@ -247,10 +249,12 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
 
   const gesture = Gesture.Race(pinch, doubleTap, mapPan, labelDrag, verticalSwipe, horizontalSwipe);
 
-  const renderStation = (station: (typeof nearshoreStations)[number]) => {
+  const layoutStation = (station: (typeof nearshoreStations)[number]) => {
     const [bx, by] = projectBase(station.lon, station.lat);
-    const x = bx * zoom + tx + (station.dotOffsetX ?? 0);
-    const y = by * zoom + ty + (station.dotOffsetY ?? 0);
+    // Laid out at zoom 1; the whole buoy layer is scaled with the map, so
+    // dots, arrows and labels keep the same spacing at every zoom.
+    const x = bx + (station.dotOffsetX ?? 0);
+    const y = by + (station.dotOffsetY ?? 0);
     const d = nearshoreData[station.id];
     const offline = isHistorical ? !d : (!d?.projected && isOffline(d?.timestamp));
     const sourceHeight = displayOptions.dataSource === 'significant' ? d?.WVHT : (d?.SwH ?? d?.WVHT);
@@ -269,12 +273,11 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     const swP = sourcePeriod ?? null;
     const swellFeet = swH !== null ? swH * 3.28084 : null;
     // Scale arrow length through 25 ft while preserving the map-safe 48 pt ceiling.
-    // Cap at zoom=2 so labels don't grow faster than the inter-buoy spacing.
-    const zs2     = Math.min(zoom, 2);
+    const zs2     = 1;
     const arrowLen = (swellFeet !== null ? Math.max(3, Math.min(48, swellFeet * (48 / 25))) : 8) * zs2;
     const arrowWid = (swP !== null ? Math.max(3, Math.min(18, swP * 0.65)) : 6) * zs2;
 
-    const zs    = Math.min(zoom, 2);
+    const zs    = 1;
     const fName = 11 * zs;
     const fData = 10 * zs;
     const fTs   = 9 * zs;
@@ -330,7 +333,54 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     const hitW = Math.max(labelMinX + labelW, x + 12) - hitX;
 
     const itemOffset = (key: MovableBuoyItem) => buoyLabelOffsets[station.id]?.[key] ?? { x: 0, y: 0 };
+    const off = (b: Box, key: MovableBuoyItem): Box => {
+      const o = itemOffset(key);
+      return { x0: b.x0 + o.x, y0: b.y0 + o.y, x1: b.x1 + o.x, y1: b.y1 + o.y };
+    };
+    const arrowX = x + (station.arrowOffsetX ?? 0) * zs;
+    const degX = (station.centerDegree ? arrowX : station.labelSide ? labelX : arrowX) + (station.degOffsetX ?? 0) * zs;
+    const degAnchor = station.centerDegree || !station.labelSide ? 'middle' : labelAnchor;
+    const timeX = (station.centerTime ? x : labelX) + (station.timeOffsetX ?? 0);
+    const timeAnchor = station.centerTime ? 'middle' : labelAnchor;
+    const titleText = station.name + (d?.projected ? ' ★' : '');
+    const swellText = `${hStr} ${pStr}`;
+    const showArrow = displayOptions.arrows && travelDeg !== null;
+    const arrowPts = showArrow ? arrowPoints(arrowX, arrowCY, arrowLen, arrowWid, travelDeg!) : '';
+
+    // Boxes for overlap avoidance: the dot and arrow stay put, the text moves.
+    const fixed: Box[] = [{ x0: x - 3, y0: y - 3, x1: x + 3, y1: y + 3 }];
+    if (showArrow) {
+      // Sample along the arrow's axis (tail to tip), as wide as its head.
+      const o = itemOffset('arrows');
+      const rad = (travelDeg! * Math.PI) / 180;
+      const hx = (Math.sin(rad) * arrowLen) / 2;
+      const hy = (-Math.cos(rad) * arrowLen) / 2;
+      fixed.push(...segmentBoxes(arrowX - hx + o.x, arrowCY - hy + o.y, arrowX + hx + o.x, arrowCY + hy + o.y, Math.max(arrowWid * 0.6, 4)));
+    }
+    // The degree label moves on its own, so it can step clear of its own text.
+    const degree: Box[] = displayOptions.degrees && dirLabel ? [off(textBox(degX, degY, dirLabel, fDeg, degAnchor), 'degrees')] : [];
+    const movable: Box[] = [];
+    if (displayOptions.title) movable.push(off(textBox(labelX, nameY, titleText, fName, labelAnchor), 'title'));
+    if (displayOptions.swell) movable.push(off(textBox(labelX, dataY, swellText, fData, labelAnchor), 'swell'));
+    if (displayOptions.time && ts) movable.push(off(textBox(timeX, tsY, ts, fTs, timeAnchor), 'time'));
+
+    return {
+      station, x, y, d, dirLabel, ts, fName, fData, fTs, fDeg, degY, nameY, dataY, tsY, labelX, labelAnchor,
+      minY, maxY, labelMinX, hitX, hitW, degX, degAnchor, timeX, timeAnchor, titleText, swellText,
+      showArrow, arrowPts, itemOffset, fixed, movable, degree,
+    };
+  };
+  type StationLayout = ReturnType<typeof layoutStation>;
+
+  const renderStation = (L: StationLayout, nudge: Nudge, degNudge: Nudge) => {
+    const {
+      station, x, y, dirLabel, ts, fName, fData, fTs, fDeg, degY, nameY, dataY, tsY, labelX, labelAnchor,
+      minY, maxY, labelMinX, hitX, hitW, degX, degAnchor, timeX, timeAnchor, titleText, swellText,
+      showArrow, arrowPts, itemOffset,
+    } = L;
     const isEditing = editBuoyId === station.id;
+    const at = (key: MovableBuoyItem) => `translate(${itemOffset(key).x + nudge.dx},${itemOffset(key).y + nudge.dy})`;
+    const atDeg = `translate(${itemOffset('degrees').x + degNudge.dx},${itemOffset('degrees').y + degNudge.dy})`;
 
     return (
       <G
@@ -365,23 +415,16 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
         {/* Each visible item moves independently; hidden items keep their saved positions. */}
         <G>
           {displayOptions.degrees && dirLabel ? (
-            <SvgText transform={`translate(${itemOffset('degrees').x},${itemOffset('degrees').y})`}
-              x={(station.centerDegree ? x + (station.arrowOffsetX ?? 0) * zs : station.labelSide ? labelX : x + (station.arrowOffsetX ?? 0) * zs) + (station.degOffsetX ?? 0) * zs}
-              y={degY}
-              fontSize={fDeg}
-              fontFamily="Courier"
-              fill={theme.accent}
-              textAnchor={station.centerDegree || !station.labelSide ? 'middle' : labelAnchor}
-            >
+            <SvgText transform={atDeg} x={degX} y={degY} fontSize={fDeg} fontFamily="Courier" fill={theme.accent} textAnchor={degAnchor}>
               {dirLabel}
             </SvgText>
           ) : null}
-          {displayOptions.arrows && travelDeg !== null && (
-            <Polygon transform={`translate(${itemOffset('arrows').x},${itemOffset('arrows').y})`} points={arrowPoints(x + (station.arrowOffsetX ?? 0) * zs, arrowCY, arrowLen, arrowWid, travelDeg)} fill={theme.accent} />
+          {showArrow && (
+            <Polygon transform={`translate(${itemOffset('arrows').x},${itemOffset('arrows').y})`} points={arrowPts} fill={theme.accent} />
           )}
-          {displayOptions.title ? <SvgText transform={`translate(${itemOffset('title').x},${itemOffset('title').y})`} x={labelX} y={nameY} fontSize={fName} fontFamily="Courier" fontWeight="bold" fill={theme.accent} textAnchor={labelAnchor}>{station.name + (d?.projected ? " ★" : "")}</SvgText> : null}
-          {displayOptions.swell ? <SvgText transform={`translate(${itemOffset('swell').x},${itemOffset('swell').y})`} x={labelX} y={dataY} fontSize={fData} fontFamily="Courier" fill={theme.accent} textAnchor={labelAnchor}>{`${hStr} ${pStr}`}</SvgText> : null}
-          {displayOptions.time ? <SvgText transform={`translate(${itemOffset('time').x},${itemOffset('time').y})`} x={(station.centerTime ? x : labelX) + (station.timeOffsetX ?? 0)} y={tsY} fontSize={fTs} fontFamily="Courier" fill={theme.muted} textAnchor={station.centerTime ? 'middle' : labelAnchor}>{ts}</SvgText> : null}
+          {displayOptions.title ? <SvgText transform={at('title')} x={labelX} y={nameY} fontSize={fName} fontFamily="Courier" fontWeight="bold" fill={theme.accent} textAnchor={labelAnchor}>{titleText}</SvgText> : null}
+          {displayOptions.swell ? <SvgText transform={at('swell')} x={labelX} y={dataY} fontSize={fData} fontFamily="Courier" fill={theme.accent} textAnchor={labelAnchor}>{swellText}</SvgText> : null}
+          {displayOptions.time ? <SvgText transform={at('time')} x={timeX} y={tsY} fontSize={fTs} fontFamily="Courier" fill={theme.muted} textAnchor={timeAnchor}>{ts}</SvgText> : null}
           {isEditing && (
             <Rect
               x={labelMinX - 3}
@@ -401,6 +444,23 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
       </G>
     );
   };
+
+  // Buoy layouts in zoom-1 map space, then nudge any text that would sit on
+  // another buoy's dot, arrow or text. Skipped while a buoy is being edited
+  // so dragged labels go exactly where they're put.
+  const stationLayouts = tidePick ? [] : nearshoreStations.map(layoutStation);
+  // Names and readings are placed first; degree labels then fit around them.
+  const groups: LabelGroup[] = [
+    ...stationLayouts.map(L => ({ id: L.station.id, fixed: L.fixed, movable: L.movable })),
+    ...stationLayouts.map(L => ({ id: `${L.station.id}:deg`, fixed: [], movable: L.degree })),
+  ];
+  const nudges: Record<string, Nudge> = editBuoyId
+    ? {}
+    : resolveOverlaps(groups, {
+        bounds: { x0: 2, y0: 2, x1: width - 2, y1: height - 2 },
+        previous: lastNudges.current,
+      });
+  lastNudges.current = nudges;
 
   return (
     <GestureDetector gesture={gesture}>
@@ -468,8 +528,8 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
               </G>
             );
           })}
-          <G>
-            {tidePick ? null : nearshoreStations.map(renderStation)}
+          <G transform={`translate(${tx}, ${ty}) scale(${zoom})`}>
+            {tidePick ? null : stationLayouts.map(L => renderStation(L, nudges[L.station.id] ?? { dx: 0, dy: 0 }, nudges[`${L.station.id}:deg`] ?? { dx: 0, dy: 0 }))}
           </G>
           {tidePick && tidePick.stations.map(st => {
             const [rx, ry] = snapToCoast(st.island, st.lon, st.lat);
