@@ -4,7 +4,8 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { G, Polygon, Circle, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { MAP_BOUNDS, NearshoreStation } from '../constants/buoys';
 import { LatLon } from '../utils/swells';
-import { islandRing, landRings, pointInRing, snapToCoast } from '../utils/snapToCoast';
+import { islandRing, pointInRing } from '../utils/snapToCoast';
+import { ISLAND_COAST } from '../constants/islandCoast';
 import { HawaiiStation } from '../constants/hawaiiStations';
 import { ISLAND_PATHS, ISLAND_REF_W } from '../constants/islandPaths';
 import { BuoyReading } from '../hooks/useBuoyData';
@@ -156,6 +157,25 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
   // zoomed in with its stations named.
   const [pickIsland, setPickIsland] = useState<string | null>(null);
   useEffect(() => { if (!picking) setPickIsland(null); }, [picking]);
+  // Zoomed island view: real coastlines (lon/lat). The base map squeezes
+  // north-south a little to match its art; here the island gets its true
+  // shape, stretched about its own middle latitude.
+  const coastLat = (() => {
+    const r = pickIsland ? ISLAND_COAST[pickIsland] : null;
+    if (!r?.length) return 20.8;
+    let a = Infinity, b = -Infinity;
+    for (const p of r) { a = Math.min(a, p[1]); b = Math.max(b, p[1]); }
+    return (a + b) / 2;
+  })();
+  // True north-south vs east-west scale, over what the base projection gives.
+  const latStretch = ((mapH / (latMax - latMin)) > 0)
+    ? (mapW / (lonMax - lonMin)) / Math.cos((coastLat * Math.PI) / 180) / (mapH / (latMax - latMin))
+    : 1;
+  const projectCoast = (lon: number, lat: number): [number, number] => {
+    const [bx, by] = projectBase(lon, lat);
+    const cy = projectBase(lon, coastLat)[1];
+    return [bx, cy + (by - cy) * latStretch];
+  };
   // Water level now at each station on the chosen island: measured at real
   // gauges, NOAA's prediction (between its highs and lows) elsewhere.
   const [gaugeNow, setGaugeNow] = useState<Record<string, { ft: number; time: string } | null>>({});
@@ -202,7 +222,11 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     if (!picking) { setView({ zoom: 1, tx: 0, ty: 0 }); return; }
     // One island, or the whole chain on the first page.
     let x0: number, y0: number, x1: number, y1: number;
-    if (pickIsland) ({ x0, y0, x1, y1 } = islandBase(pickIsland));
+    if (pickIsland && ISLAND_COAST[pickIsland]) {
+      const pts = ISLAND_COAST[pickIsland].map(([lo, la]) => projectCoast(lo, la));
+      x0 = Math.min(...pts.map(p => p[0])); x1 = Math.max(...pts.map(p => p[0]));
+      y0 = Math.min(...pts.map(p => p[1])); y1 = Math.max(...pts.map(p => p[1]));
+    } else if (pickIsland) ({ x0, y0, x1, y1 } = islandBase(pickIsland));
     else {
       [x0, y0] = projectBase(-159.80, 22.24);
       [x1, y1] = projectBase(-154.80, 18.90);
@@ -561,23 +585,14 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
           {/* Island outlines: vector paths traced from the reference art, scaled
               live with zoom so they never pixelate */}
           {tidePick && pickIsland ? (
-            // Zoomed on one island: a thin smoothed coastline instead of the
-            // traced stroke, which gets thick and blocky this close.
-            landRings().map((ring, i) => {
-              const pts = ring.map(([rx, ry]) =>
-                [(offX + (rx / IMG_W) * mapW) * zoom + tx, (offY + (ry / IMG_H) * mapH) * zoom + ty]);
-              if (pts.length < 3) return null;
-              let d = '';
-              for (let k = 0; k < pts.length; k++) {
-                const p0 = pts[(k - 1 + pts.length) % pts.length], p1 = pts[k], p2 = pts[(k + 1) % pts.length], p3 = pts[(k + 2) % pts.length];
-                if (k === 0) d += `M ${p1[0].toFixed(1)} ${p1[1].toFixed(1)}`;
-                const c1x = p1[0] + (p2[0] - p0[0]) / 6, c1y = p1[1] + (p2[1] - p0[1]) / 6;
-                const c2x = p2[0] - (p3[0] - p1[0]) / 6, c2y = p2[1] - (p3[1] - p1[1]) / 6;
-                d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)} ${c2x.toFixed(1)} ${c2y.toFixed(1)} ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
-              }
-              // Neighbouring islands faint, so the chosen one stands out.
-              const own = ring === islandRing(pickIsland);
-              return <Path key={`ring${i}`} d={d + ' Z'} stroke={theme.accent} strokeWidth={own ? 2.5 : 1.5} opacity={own ? 1 : 0.35} strokeLinejoin="round" fill="none" />;
+            // Zoomed on one island: its real coastline, neighbours faint.
+            Object.entries(ISLAND_COAST).map(([name, ring]) => {
+              const d = ring.map(([lo, la], k) => {
+                const [bx, by] = projectCoast(lo, la);
+                return `${k ? 'L' : 'M'} ${(bx * zoom + tx).toFixed(1)} ${(by * zoom + ty).toFixed(1)}`;
+              }).join(' ');
+              const own = name === pickIsland;
+              return <Path key={`coast${name}`} d={d + ' Z'} stroke={theme.accent} strokeWidth={own ? 2.5 : 1.5} opacity={own ? 1 : 0.35} strokeLinejoin="round" fill="none" />;
             })
           ) : (
             <G transform={`translate(${tx + offX * zoom}, ${ty + offY * zoom}) scale(${(zoom * mapW) / ISLAND_REF_W})`}>
@@ -646,9 +661,12 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
             });
           })()}
           {tidePick && pickIsland && (() => {
-            const toScreen = (rx: number, ry: number): [number, number] =>
-              [(offX + (rx / IMG_W) * mapW) * zoom + tx, (offY + (ry / IMG_H) * mapH) * zoom + ty];
-            const rings = landRings().map(r => r.map(([x, y]) => toScreen(x, y)));
+            const toScreen = (lon: number, lat: number): [number, number] => {
+              const [bx, by] = projectCoast(lon, lat);
+              return [bx * zoom + tx, by * zoom + ty];
+            };
+            const rings = Object.values(ISLAND_COAST).map(r => r.map(([lo, la]) => toScreen(lo, la)));
+            const ownRing = (ISLAND_COAST[pickIsland] ?? []).map(([lo, la]) => toScreen(lo, la));
             const onLand = (x: number, y: number) => rings.some(r => pointInRing(r, x, y));
             // Gauges placed first so they get the best spots.
             const sts = tidePick.stations.filter(st => st.island === pickIsland)
@@ -666,8 +684,19 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
             };
             const bounds: Box = { x0: 4, y0: 60, x1: width - 4, y1: height - 4 };
             const dots = sts.map(st => {
-              const [rx, ry] = snapToCoast(st.island, st.lon, st.lat);
-              const [x, y] = toScreen(rx, ry);
+              // NOAA's position, put on the nearest point of the coastline.
+              const [px, py] = toScreen(st.lon, st.lat);
+              let x = px, y = py, bd = Infinity;
+              for (let k = 0; k < ownRing.length; k++) {
+                const [ax, ay] = ownRing[k];
+                const [cx, cy] = ownRing[(k + 1) % ownRing.length];
+                const vx = cx - ax, vy = cy - ay;
+                const l2 = vx * vx + vy * vy;
+                const u = l2 ? Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / l2)) : 0;
+                const qx = ax + u * vx, qy = ay + u * vy;
+                const dd = (qx - px) ** 2 + (qy - py) ** 2;
+                if (dd < bd) { bd = dd; x = qx; y = qy; }
+              }
               return { st, x, y };
             });
             const placed: Box[] = dots.map(d => ({ x0: d.x - 9, y0: d.y - 9, x1: d.x + 9, y1: d.y + 9 }));

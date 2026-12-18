@@ -1483,7 +1483,8 @@ export default function HomeScreen() {
     setGPSMode(false);
     AsyncStorage.setItem(GPS_MODE_KEY, '0').catch(() => {});
   }, []);
-  const { station: gpsStation, status: gpsStatus, coords: gpsCoords, placeName: gpsPlaceName } = useGPSStation(gpsMode);
+  const { station: gpsStation, status: gpsStatus, coords: gpsCoords, beach: gpsBeach } = useGPSStation(gpsMode);
+  const gpsPlaceName = gpsBeach?.name ?? null;
   const [preciseTide, setPreciseTide] = useState(false);
   const [preciseTideLoaded, setPreciseTideLoaded] = useState(false);
   useEffect(() => {
@@ -1545,8 +1546,9 @@ export default function HomeScreen() {
   // Precise mode: harmonic constants blended from the nearest stations to the
   // phone's GPS fix, instead of one station's published predictions.
   const preciseBlend = useMemo(
-    () => (preciseTide && gpsMode && gpsCoords ? blendAt(gpsCoords.lat, gpsCoords.lon) : null),
-    [preciseTide, gpsMode, gpsCoords],
+    // Tide at the nearest beach's shoreline, not inland where the phone is.
+    () => (preciseTide && gpsMode && gpsCoords ? blendAt(gpsBeach?.lat ?? gpsCoords.lat, gpsBeach?.lon ?? gpsCoords.lon) : null),
+    [preciseTide, gpsMode, gpsCoords, gpsBeach],
   );
   const precisePredictions = useMemo(() => {
     if (!preciseBlend) return null;

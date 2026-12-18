@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useState, useEffect } from 'react';
 import * as Location from 'expo-location';
 import { HawaiiStation, TIDE_GAUGES } from '../constants/hawaiiStations';
+import { Beach, BEACHES } from '../constants/beaches';
 
 function haversineMiles(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 3958.8;
@@ -26,19 +27,30 @@ export function useGPSStation(enabled: boolean) {
   const [status, setStatus] = useState<GPSStatus>('idle');
   const [distanceMiles, setDistanceMiles] = useState<number | null>(null);
   const [coords, setCoords] = useState<{ lat: number; lon: number } | null>(null);
-  // Town or area name for the position, such as KIHEI, once looked up.
-  const [placeName, setPlaceName] = useState<string | null>(null);
+  // Nearest well-known beach to the position: its name is shown, and its
+  // shoreline is where the precise tide is worked out.
+  const [beach, setBeach] = useState<Beach | null>(null);
 
   useEffect(() => {
     if (!enabled) {
       setStation(null);
       setCoords(null);
-      setPlaceName(null);
+      setBeach(null);
       setStatus('idle');
       return;
     }
 
     let cancelled = false;
+
+    function nearestBeach(latitude: number, longitude: number): Beach {
+      let best = BEACHES[0];
+      let bd = Infinity;
+      for (const b of BEACHES) {
+        const d = haversineMiles(latitude, longitude, b.lat, b.lon);
+        if (d < bd) { bd = d; best = b; }
+      }
+      return best;
+    }
 
     function nearestTo(latitude: number, longitude: number) {
       let nearest: HawaiiStation = TIDE_GAUGES[0];
@@ -61,7 +73,7 @@ export function useGPSStation(enabled: boolean) {
           setStation(nearest);
           setCoords({ lat: last.lat, lon: last.lon });
           setDistanceMiles(minDist);
-          if (last.placeName) setPlaceName(last.placeName);
+          setBeach(nearestBeach(last.lat, last.lon));
           setStatus('resolved');
           hadLast = true;
         }
@@ -82,14 +94,8 @@ export function useGPSStation(enabled: boolean) {
         setCoords({ lat: latitude, lon: longitude });
         setDistanceMiles(minDist);
         setStatus('resolved');
+        setBeach(nearestBeach(latitude, longitude));
         AsyncStorage.setItem(LAST_LOCATION_KEY, JSON.stringify({ lat: latitude, lon: longitude })).catch(() => {});
-        Location.reverseGeocodeAsync({ latitude, longitude })
-          .then(([place]) => {
-            const name = place?.city || place?.district || place?.subregion || place?.name;
-            if (!cancelled && name) setPlaceName(name.toUpperCase());
-            AsyncStorage.setItem(LAST_LOCATION_KEY, JSON.stringify({ lat: latitude, lon: longitude, placeName: name ? name.toUpperCase() : null })).catch(() => {});
-          })
-          .catch(() => {});
       } catch {
         // Keep the last known spot if there is one; it was where you last were.
         if (!cancelled && !hadLast) setStatus('error');
@@ -100,5 +106,5 @@ export function useGPSStation(enabled: boolean) {
     return () => { cancelled = true; };
   }, [enabled]);
 
-  return { station, status, distanceMiles, coords, placeName };
+  return { station, status, distanceMiles, coords, beach };
 }
