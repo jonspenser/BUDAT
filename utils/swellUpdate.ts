@@ -416,3 +416,65 @@ export function projectIslandHistory(
   }
   return out;
 }
+
+// ── Peak time per buoy (map labels) ──────────────────────────────────────────
+
+function shortClock(t: number, now: number): string {
+  const day = (x: number) => Math.floor((x - 10 * HOUR) / (24 * HOUR));
+  const diff = day(t + 30 * 60_000) - day(now);
+  const c = clock(t).replace('midnight', '12 AM').replace('noon', '12 PM');
+  return diff === 0 ? c : diff === 1 ? `TMRW ${c}` : diff === -1 ? `YDAY ${c}` : c;
+}
+
+/**
+ * Short peak label for each buoy, using the same peak logic as the update:
+ * a buoy's own clear past peak if it has one; otherwise Waimea's expected peak
+ * (from the NW buoy's peak + sector lag) shifted by the island lag.
+ * "PEAKED 5 AM" = seen in its own data; "PEAK ~4 PM" = projected.
+ * Island buoys whose own data is missing use the projection (estimated).
+ */
+export function peakLabels(
+  rowsByStation: Record<string, BuoyReading[] | undefined>,
+  islands: Island[],
+  now: number = Date.now(),
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  const label = (g: PeakGuess): string | null => {
+    switch (g.kind) {
+      case 'past': return `PEAKED ${shortClock(g.t, now)}`;
+      case 'at': return g.t < now - HOUR ? `PEAKED ~${shortClock(g.t, now)}` : `PEAK ~${shortClock(g.t, now)}`;
+      case 'notBefore': return `PEAK >${shortClock(g.t, now)}`;
+      default: return null;
+    }
+  };
+  const nw = toPoints(rowsByStation[NW_BUOY]);
+  const wm = toPoints(rowsByStation[WAIMEA]);
+  const nwOk = isFresh(nw, now), wmOk = isFresh(wm, now);
+  const nwPeak = nwOk ? pastPeak(nw) : null;
+  const wmPeak = wmOk ? pastPeak(wm) : null;
+  const nwTrend = nwOk ? trendOf(nw, now) : null;
+  const leadH = NW_TO_WAIMEA_H[sector16(nw[nw.length - 1]?.dir ?? wm[wm.length - 1]?.dir ?? null)] ?? 9;
+
+  let waimea: PeakGuess = { kind: 'none' };
+  if (wmPeak) waimea = { kind: 'past', t: wmPeak.t };
+  else if (nwPeak) waimea = { kind: 'at', t: nwPeak.t + leadH * HOUR };
+  else if (nwTrend === 'building') waimea = { kind: 'notBefore', t: now + leadH * HOUR };
+
+  const set = (id: string, g: PeakGuess) => { const l = label(g); if (l) out[id] = l; };
+  if (nwPeak) set(NW_BUOY, { kind: 'past', t: nwPeak.t });
+  set(WAIMEA, waimea);
+  for (const isl of islands) {
+    if (!isl.buoyId || isl.buoyId === WAIMEA) continue;
+    const own = toPoints(rowsByStation[isl.buoyId]);
+    const ownPeak = isFresh(own, now) ? pastPeak(own) : null;
+    set(isl.buoyId, ownPeak ? { kind: 'past', t: ownPeak.t } : shift(waimea, FROM_WAIMEA[isl.id].lagH));
+  }
+  // Any other buoy: only its own clear past peak.
+  for (const [id, rows] of Object.entries(rowsByStation)) {
+    if (id in out || id === NW_BUOY || id === WAIMEA || islands.some(i => i.buoyId === id)) continue;
+    const pts = toPoints(rows);
+    const p = isFresh(pts, now) ? pastPeak(pts) : null;
+    if (p) set(id, { kind: 'past', t: p.t });
+  }
+  return out;
+}

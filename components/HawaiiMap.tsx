@@ -57,6 +57,8 @@ interface Props {
   onLabelDrag?: (id: string, offsets: Partial<Record<MovableBuoyItem, { x: number; y: number }>>) => void;
   nearshoreHistory?: Record<string, BuoyReading[]>;
   homeIsland?: IslandId;
+  /** Short peak label per buoy id, e.g. "PEAK ~4 PM" or "PEAKED 5 AM". */
+  peakTimes?: Record<string, string>;
   tidePick?: { stations: HawaiiStation[]; selectedId: string | null; onSelect: (id: string) => void; onGPS: () => void; onClose: () => void; gpsMode: boolean; locationName?: string | null; island?: string | null } | null;
 }
 
@@ -124,7 +126,7 @@ function swellTrend(rows: BuoyReading[] | undefined): Trend | null {
   const change6 = (num / den) * 6;
   return Math.abs(change6) >= 0.15 && Math.abs(change6) / my >= 0.08 ? (change6 > 0 ? 'up' : 'down') : 'flat';
 }
-type ExtraLine = { text: string; color: string | null; bold: boolean; trend: Trend | null; isTime: boolean };
+type ExtraLine = { kind: 'trend' | 'peak'; text: string; color: string | null; trend: Trend | null };
 
 function arrowPoints(cx: number, cy: number, len: number, wid: number, travelDeg: number): string {
   const r = len / 2;
@@ -146,7 +148,7 @@ function arrowPoints(cx: number, cy: number, len: number, wid: number, travelDeg
   return pts.map(([px, py]) => `${cx + px * cos - py * sin},${cy + px * sin + py * cos}`).join(' ');
 }
 
-function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swellFronts = [], displayOptions = { title: true, time: true, swell: true, degrees: true, arrows: true, dataSource: 'swell' }, onBuoyPress, onBuoyLongPress, onBuoyTripleTap, onSwipeUp, onSwipeDown, onSwipeLeft, onSwipeRight, isHistorical, historicalLoading, editBuoyId = null, buoyLabelOffsets = {}, onLabelDrag, tidePick = null, nearshoreHistory, homeIsland = DEFAULT_ISLAND }: Props) {
+function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swellFronts = [], displayOptions = { title: true, time: true, swell: true, degrees: true, arrows: true, dataSource: 'swell' }, onBuoyPress, onBuoyLongPress, onBuoyTripleTap, onSwipeUp, onSwipeDown, onSwipeLeft, onSwipeRight, isHistorical, historicalLoading, editBuoyId = null, buoyLabelOffsets = {}, onLabelDrag, tidePick = null, nearshoreHistory, homeIsland = DEFAULT_ISLAND, peakTimes }: Props) {
   const { lonMin, lonMax, latMin, latMax } = MAP_BOUNDS;
 
   // Zoom/pan happens inside the SVG (vector re-render) so everything stays
@@ -430,8 +432,10 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     const extras: ExtraLine[] = [];
     if (ts) {
       const tr = swellTrend(nearshoreHistory?.[station.id]);
-      if (tr) extras.push({ text: TREND_WORD[tr], color: tr === 'flat' ? null : TREND_COLORS[tr], bold: true, trend: tr, isTime: false });
+      if (tr) extras.push({ kind: 'trend', text: '', color: tr === 'flat' ? null : TREND_COLORS[tr], trend: tr });
     }
+    const peak = !isHistorical ? peakTimes?.[station.id] : undefined;
+    if (peak) extras.push({ kind: 'peak', text: d?.projected && !peak.includes('~') ? peak.replace('PEAK', 'PEAK ~') : peak, color: null, trend: null });
     const dir = offline ? null : (sourceDirection ?? null);
     const travelDeg = dir !== null ? (dir + 180) % 360 : null;
     const dirLabel = dir !== null ? `${Math.round(dir)}°` : '';
@@ -491,20 +495,21 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
       labelAnchor = 'middle';
     }
 
-    // Trend line (every live buoy): at the top of the label stack (directly above
-    // the time when the time is on top, as at Waimea); below it for bottom and
-    // side labels.
+    // Trend arrow and peak line. Time-on-top labels (Waimea etc.): peak on top,
+    // trend arrow, then the time. Bottom/side labels: trend arrow sits just left of
+    // the time on the same row, and the peak goes under the time.
     const extraGap = 11 * zs;
-    let extraYs: number[] = [];
-    if (extras.length) {
-      const stackYs = [nameY, dataY, tsY];
-      if (station.labelSide) {
-        extraYs = extras.map((_, i) => Math.max(...stackYs) + (i + 1) * extraGap);
-      } else if (isBottom) {
-        extraYs = extras.map((_, i) => Math.max(...stackYs) + (i + 1) * extraGap);
-      } else {
-        extraYs = extras.map((_, i) => Math.min(...stackYs) - (i + 1) * extraGap);
-      }
+    const stackYs = [nameY, dataY, tsY];
+    const stackedAbove = !station.labelSide && !isBottom;
+    let nextAbove = Math.min(...stackYs);
+    let nextBelow = Math.max(...stackYs);
+    const extraYs: number[] = [];
+    const extraInline: boolean[] = [];
+    for (const e of extras) {
+      if (e.kind === 'trend' && !stackedAbove && ts) { extraYs.push(tsY); extraInline.push(true); continue; }
+      if (stackedAbove) { nextAbove -= extraGap; extraYs.push(nextAbove); }
+      else { nextBelow += extraGap; extraYs.push(nextBelow); }
+      extraInline.push(false);
     }
     const allYs = [nameY, dataY, tsY, degY, arrowCY - arrowLen / 2, arrowCY + arrowLen / 2, y, ...extraYs];
     const minY = Math.min(...allYs) - 4;
@@ -540,17 +545,27 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
       fixed.push(...segmentBoxes(arrowX - hx + o.x, arrowCY - hy + o.y, arrowX + hx + o.x, arrowCY + hy + o.y, Math.max(arrowWid * 0.6, 4)));
     }
     // The degree label moves on its own, so it can step clear of its own text.
-    const degree: Box[] = displayOptions.degrees && dirLabel ? [off(textBox(degX, degY, dirLabel, fDeg, degAnchor), 'degrees')] : [];
+    // Bottom labels keep the degree in their stack (arrow → degrees → name), so it
+    // moves with the text instead of jumping around it.
+    const degWithGroup = isBottom && !station.labelSide;
+    const degBox: Box[] = displayOptions.degrees && dirLabel ? [off(textBox(degX, degY, dirLabel, fDeg, degAnchor), 'degrees')] : [];
+    const degree: Box[] = degWithGroup ? [] : degBox;
     const movable: Box[] = [];
     if (displayOptions.title) movable.push(off(textBox(labelX, nameY, titleText, fName, labelAnchor), 'title'));
     if (displayOptions.swell) movable.push(off(textBox(labelX, dataY, swellText, fData, labelAnchor), 'swell'));
     if (displayOptions.time && ts) movable.push(off(textBox(timeX, tsY, ts, fTs, timeAnchor), 'time'));
-    extras.forEach((_, i) => movable.push(off(textBox(timeX, extraYs[i], '  ', fTs + 1, timeAnchor), 'time')));
+    if (degWithGroup) movable.push(...degBox);
+    const tsW = ts.length * fTs * 0.6;
+    const tsLeft = timeAnchor === 'middle' ? timeX - tsW / 2 : timeAnchor === 'end' ? timeX - tsW : timeX;
+    extras.forEach((e, i) => {
+      if (extraInline[i]) movable.push(off({ x0: tsLeft - 14, y0: tsY - 9, x1: tsLeft - 2, y1: tsY + 1 }, 'time'));
+      else movable.push(off(textBox(timeX, extraYs[i], e.kind === 'peak' ? e.text : '  ', fTs, timeAnchor), 'time'));
+    });
 
     return {
       station, x, y, d, dirLabel, ts, fName, fData, fTs, fDeg, degY, nameY, dataY, tsY, labelX, labelAnchor,
       minY, maxY, labelMinX, hitX, hitW, degX, degAnchor, timeX, timeAnchor, titleText, swellText,
-      showArrow, arrowPts, itemOffset, fixed, movable, degree, extras, extraYs,
+      showArrow, arrowPts, itemOffset, fixed, movable, degree, extras, extraYs, extraInline, tsLeft, degWithGroup,
     };
   };
   type StationLayout = ReturnType<typeof layoutStation>;
@@ -559,11 +574,12 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     const {
       station, x, y, dirLabel, ts, fName, fData, fTs, fDeg, degY, nameY, dataY, tsY, labelX, labelAnchor,
       minY, maxY, labelMinX, hitX, hitW, degX, degAnchor, timeX, timeAnchor, titleText, swellText,
-      showArrow, arrowPts, itemOffset, extras, extraYs,
+      showArrow, arrowPts, itemOffset, extras, extraYs, extraInline, tsLeft, degWithGroup,
     } = L;
     const isEditing = editBuoyId === station.id;
     const at = (key: MovableBuoyItem) => `translate(${itemOffset(key).x + nudge.dx},${itemOffset(key).y + nudge.dy})`;
-    const atDeg = `translate(${itemOffset('degrees').x + degNudge.dx},${itemOffset('degrees').y + degNudge.dy})`;
+    const dn = degWithGroup ? nudge : degNudge;
+    const atDeg = `translate(${itemOffset('degrees').x + dn.dx},${itemOffset('degrees').y + dn.dy})`;
 
     return (
       <G
@@ -609,11 +625,14 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
           {displayOptions.swell ? <SvgText transform={at('swell')} x={labelX} y={dataY} fontSize={fData} fontFamily="Courier" fill={theme.accent} textAnchor={labelAnchor}>{swellText}</SvgText> : null}
           {displayOptions.time ? <SvgText transform={at('time')} x={timeX} y={tsY} fontSize={fTs} fontFamily="Courier" fill={theme.muted} textAnchor={timeAnchor}>{ts}</SvgText> : null}
           {extras.map((e, i) => {
+            const ty = extraYs[i];
+            if (e.kind === 'peak') {
+              return <SvgText key={`peak-${i}`} transform={at('time')} x={timeX} y={ty} fontSize={fTs} fontFamily="Courier" fill={theme.muted} textAnchor={timeAnchor}>{e.text}</SvgText>;
+            }
             // Trend: a colored arrow only (green up, red down, muted sideways for holding).
             const color = e.color ?? theme.muted;
-            const ty = extraYs[i];
             const r = 5;
-            const cx = timeAnchor === 'middle' ? timeX : timeAnchor === 'end' ? timeX - r : timeX + r;
+            const cx = extraInline[i] ? tsLeft - 8 : timeAnchor === 'middle' ? timeX : timeAnchor === 'end' ? timeX - r : timeX + r;
             const cy = ty - 3.5;
             const tri = e.trend === 'up' ? `${cx},${cy - r} ${cx + r},${cy + r * 0.8} ${cx - r},${cy + r * 0.8}`
               : e.trend === 'down' ? `${cx},${cy + r} ${cx + r},${cy - r * 0.8} ${cx - r},${cy - r * 0.8}`

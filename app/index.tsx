@@ -49,7 +49,7 @@ import HawaiiMap, { BuoyDisplayOptions } from '../components/HawaiiMap';
 import { router } from 'expo-router';
 import { ISLANDS, IslandId } from '../constants/islands';
 import { useHomeIsland } from '../hooks/useHomeIsland';
-import { projectIslandBuoy, projectIslandHistory } from '../utils/swellUpdate';
+import { projectIslandBuoy, projectIslandHistory, peakLabels } from '../utils/swellUpdate';
 import BuoyReadingsPanel from '../components/BuoyReadingsPanel';
 import { syncWidgetTideStation } from '../utils/widgetSync';
 import HistoricalDateEntry, { HistoricalDate } from '../components/HistoricalDateEntry';
@@ -971,6 +971,7 @@ interface BuoyGridProps {
   onLabelDrag?: (id: string, offsets: Partial<Record<'title' | 'time' | 'swell' | 'degrees' | 'arrows', { x: number; y: number }>>) => void;
   tidePick?: React.ComponentProps<typeof HawaiiMap>['tidePick'];
   homeIsland?: IslandId;
+  peakTimes?: Record<string, string>;
 }
 
 const BuoyGrid = React.memo(function BuoyGrid({
@@ -1008,6 +1009,7 @@ const BuoyGrid = React.memo(function BuoyGrid({
   onLabelDrag,
   tidePick,
   homeIsland,
+  peakTimes,
 }: BuoyGridProps) {
   const { SCREEN_W } = useScreen();
   const [mapH, setMapH] = useState(300);
@@ -1106,6 +1108,7 @@ const BuoyGrid = React.memo(function BuoyGrid({
           tidePick={tidePick}
           nearshoreHistory={nearshoreHistory}
           homeIsland={homeIsland}
+          peakTimes={peakTimes}
         />
         {controlsOpen && (
           <View style={historicalStyles.watermarkWrap} pointerEvents="none">
@@ -1434,6 +1437,16 @@ export default function HomeScreen() {
     }
     return out;
   }, [projectOffline, nearshoreHistory, liveNearshoreData]);
+  // Projected peak time for each buoy (same logic as the ▶ UPDATE screen).
+  const peakTimes = useMemo(() => {
+    const labels = peakLabels(nearshoreHistory, ISLANDS);
+    // Offline island buoys only get a (projected) peak when projected readings are on.
+    for (const id of ['51208', '51205', '51206']) {
+      const r = liveNearshoreData[id];
+      if (!r || (!r.projected && isOffline(r.timestamp))) delete labels[id];
+    }
+    return labels;
+  }, [nearshoreHistory, liveNearshoreData]);
   const displayedNearshoreData = historicalMode && historicalQueryDate ? historicalData : liveNearshoreData;
   const selectedBuoyAlert = buoyAlerts.find(alert => alert.stationId === selectedAlertBuoyId)
     ?? defaultBuoyAlert(selectedAlertBuoyId);
@@ -1832,6 +1845,7 @@ export default function HomeScreen() {
         buoyLabelOffsets={buoyLabelOffsets}
         onLabelDrag={handleLabelDrag}
         homeIsland={homeIsland}
+        peakTimes={peakTimes}
         tidePick={tidePickMode ? {
           stations: HAWAII_STATIONS,
           selectedId: selectedStation.id,
