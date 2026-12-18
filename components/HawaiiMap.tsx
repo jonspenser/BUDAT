@@ -105,7 +105,7 @@ function islandArrival(
 // One simple trend: least-squares slope of height over the last 6 h, so set-to-set
 // wobble doesn't flip it. Rising/dropping needs ≥0.15 m (~0.5 ft) and ≥8% change across 6 h.
 type Trend = 'up' | 'down' | 'flat';
-const TREND_COLORS = { up: '#22c55e', down: '#ff9500' };
+const TREND_COLORS = { up: '#22c55e', down: '#ef4444' };
 const TREND_WORD: Record<Trend, string> = { up: 'RISING', down: 'DROPPING', flat: 'HOLDING' };
 const avg = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
 function swellTrend(rows: BuoyReading[] | undefined): Trend | null {
