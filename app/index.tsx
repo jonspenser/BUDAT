@@ -1958,7 +1958,7 @@ export default function HomeScreen() {
           <View style={[styles.islandPickCard, { backgroundColor: theme.background, borderColor: theme.accent }]}>
             <Text style={[styles.settingsLabel, { color: theme.accent, textAlign: 'center' }]}>CHOOSE ISLAND</Text>
             <Text style={[styles.settingsHelp, { color: theme.muted, textAlign: 'center' }]}>
-              BUDAT will show when swell reaches your island. You can change this later in Settings.
+              BUDAT will project when buoy readings will reach your island. You can change this later in Settings.
             </Text>
             {ISLANDS.map(isl => (
               <TouchableOpacity
@@ -1993,7 +1993,7 @@ export default function HomeScreen() {
             </TouchableOpacity>
 
             <Text style={[styles.settingsLabel, { color: theme.accent }]}>MY ISLAND</Text>
-            <Text style={[styles.settingsHelp, { color: theme.muted }]}>The map shows when the swell reaches this island, under the Waimea Bay time. The swell update uses it too.</Text>
+            <Text style={[styles.settingsHelp, { color: theme.muted }]}>BUDAT will project when buoy readings will reach this island, shown under the Waimea Bay time. The swell update uses it too.</Text>
             <View style={styles.islandRow}>
               {ISLANDS.map(isl => (
                 <TouchableOpacity
