@@ -432,7 +432,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
       const isl = islandById(homeIsland);
       const eta = isl ? islandArrival(isl.id, d, nearshoreData['51001']) : null;
       if (isl && eta && displayOptions.time) {
-        extras.push({ text: `${isl.name.toUpperCase()} ${formatHawaiiTime(new Date(eta.ms))}${eta.viaNW ? ' ·NW' : ''}`, color: null, bold: true, trend: null, isTime: true });
+        extras.push({ text: `${isl.name.toUpperCase()} ${formatHawaiiTime(new Date(eta.ms))}${eta.viaNW ? ' ·NW' : ''}`, color: null, bold: false, trend: null, isTime: true });
       }
       const tr = swellTrend(nearshoreHistory?.[station.id]);
       if (tr) extras.push({ text: TREND_WORD[tr], color: tr === 'flat' ? null : TREND_COLORS[tr], bold: true, trend: tr, isTime: false });
@@ -496,15 +496,14 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
       labelAnchor = 'middle';
     }
 
-    // Extra Waimea lines go directly under the time. When the time sits above the
-    // name (timeTop), lift the time to make room so nothing overlaps the name.
+    // Extra Waimea lines: island arrival time and trend.
     const extraGap = 11 * zs;
     let extraYs: number[] = [];
     if (extras.length) {
       if (station.timeTop && !station.labelSide) {
-        const lastY = nameY - sp; // where the time used to sit
-        extraYs = extras.map((_, i) => lastY - (extras.length - 1 - i) * extraGap);
-        tsY = extraYs[0] - extraGap;
+        // Waimea's time stays right above the name; the island time sits just above
+        // it, and the trend above that.
+        extraYs = extras.map((_, i) => tsY - (i + 1) * extraGap);
       } else {
         extraYs = extras.map((_, i) => tsY + (i + 1) * extraGap);
       }
@@ -548,7 +547,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     if (displayOptions.title) movable.push(off(textBox(labelX, nameY, titleText, fName, labelAnchor), 'title'));
     if (displayOptions.swell) movable.push(off(textBox(labelX, dataY, swellText, fData, labelAnchor), 'swell'));
     if (displayOptions.time && ts) movable.push(off(textBox(timeX, tsY, ts, fTs, timeAnchor), 'time'));
-    extras.forEach((e, i) => movable.push(off(textBox(timeX, extraYs[i], e.text, fTs + 1, timeAnchor), 'time')));
+    extras.forEach((e, i) => movable.push(off(textBox(timeX, extraYs[i], e.text, e.isTime ? fTs : fTs + 1, timeAnchor), 'time')));
 
     return {
       station, x, y, d, dirLabel, ts, fName, fData, fTs, fDeg, degY, nameY, dataY, tsY, labelX, labelAnchor,
@@ -612,8 +611,8 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
           {displayOptions.swell ? <SvgText transform={at('swell')} x={labelX} y={dataY} fontSize={fData} fontFamily="Courier" fill={theme.accent} textAnchor={labelAnchor}>{swellText}</SvgText> : null}
           {displayOptions.time ? <SvgText transform={at('time')} x={timeX} y={tsY} fontSize={fTs} fontFamily="Courier" fill={theme.muted} textAnchor={timeAnchor}>{ts}</SvgText> : null}
           {extras.map((e, i) => {
-            const fx = fTs + 1;
-            const color = e.color ?? (e.isTime ? theme.accent : theme.muted);
+            const fx = e.isTime ? fTs : fTs + 1;
+            const color = e.color ?? theme.muted;
             const ty = extraYs[i];
             const w = e.text.length * fx * 0.6;
             const left = timeAnchor === 'middle' ? timeX - w / 2 : timeAnchor === 'end' ? timeX - w : timeX;
