@@ -507,7 +507,10 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     const extraInline: boolean[] = [];
     for (const e of extras) {
       if (e.kind === 'trend' && !stackedAbove && ts) { extraYs.push(tsY); extraInline.push(true); continue; }
-      if (stackedAbove) { nextAbove -= extraGap; extraYs.push(nextAbove); }
+      if (e.kind === 'peak' && station.peakBelowDot) {
+        // No room above (NW buoy at the top edge): put the peak just under the dot.
+        extraYs.push(Math.max(y, arrowCY + arrowLen / 2) + 12 * zs);
+      } else if (stackedAbove) { nextAbove -= extraGap; extraYs.push(nextAbove); }
       else { nextBelow += extraGap; extraYs.push(nextBelow); }
       extraInline.push(false);
     }

@@ -28,6 +28,8 @@ export interface NearshoreStation {
   centerDegree?: boolean;
   centerLabels?: boolean;
   timeBottom?: boolean;
+  /** Put the peak-time line just under the dot (label at the top edge has no room above). */
+  peakBelowDot?: boolean;
 }
 
 export const OFFSHORE_STATIONS: OffshoreStation[] = [
@@ -38,7 +40,7 @@ export const OFFSHORE_STATIONS: OffshoreStation[] = [
 ];
 
 export const NEARSHORE_STATIONS: NearshoreStation[] = [
-  { id: '51001', name: 'NW BUOY',    lat: 24.475, lon: -162.030, timeTop: true, labelOffsetX: 4, labelSpacing: 12, degOffsetY: 4 },
+  { id: '51001', name: 'NW BUOY',    lat: 24.475, lon: -162.030, timeTop: true, labelOffsetX: 4, labelSpacing: 12, degOffsetY: 4, peakBelowDot: true },
   { id: '51000', name: 'NE BUOY',    lat: 23.773, lon: -153.859, timeTop: true },
   { id: '51208', name: 'HANALEI',    lat: 22.285, lon: -159.574, timeTop: true, labelOffsetX: -28, arrowOffsetX: -10, labelSpacing: 14, dotOffsetY: -5, degOffsetX: -5 },
   { id: '51201', name: 'WAIMEA BAY', lat: 21.671, lon: -158.118, timeTop: true, labelOffsetX: 6, labelSpacing: 14, dotOffsetY: -5 },
