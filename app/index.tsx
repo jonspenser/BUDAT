@@ -2,6 +2,7 @@ import React, { useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import {
+  Switch,
   View,
   Text,
   StyleSheet,
@@ -2035,15 +2036,18 @@ export default function HomeScreen() {
 
             <Text style={[styles.settingsLabel, { color: theme.accent, marginTop: 24 }]}>PROJECTED READINGS</Text>
             <Text style={[styles.settingsHelp, { color: theme.muted }]}>When Hanalei, Pauwela or Hilo is offline, show an estimate from Waimea (or the NW buoy for Hanalei), marked ★ and EST on the map.</Text>
-            <View style={styles.islandRow}>
-              <TouchableOpacity
-                style={[styles.islandChip, { borderColor: theme.accent }, projectOffline && { backgroundColor: theme.accent }]}
-                onPress={toggleProjectOffline}
-              >
-                <Text style={[styles.islandChipText, { color: projectOffline ? theme.background : theme.accent }]}>
-                  {projectOffline ? 'ON' : 'OFF'}
-                </Text>
-              </TouchableOpacity>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14 }}>
+              <Text style={[styles.islandChipText, { color: theme.accent, fontSize: 16 }]}>
+                {projectOffline ? 'ON' : 'OFF'}
+              </Text>
+              <Switch
+                value={projectOffline}
+                onValueChange={toggleProjectOffline}
+                trackColor={{ false: theme.accentDim, true: theme.accent }}
+                thumbColor="#ffffff"
+                ios_backgroundColor={theme.accentDim}
+                accessibilityLabel="Show projected readings for offline buoys"
+              />
             </View>
             <View style={{ height: 24 }} />
 
