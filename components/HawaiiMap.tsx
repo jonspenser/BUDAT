@@ -102,41 +102,27 @@ function islandArrival(
   return { ms: nw.timestamp.getTime() + (nwToWaimeaH(dir) + lag) * HOUR_MS, viaNW: true };
 }
 
-// Trends on two time scales, since height wobbles set to set:
-//  3H: mean of the last 3 h vs the 3 h before. 24H: least-squares slope over 24 h.
+// One simple trend: least-squares slope of height over the last 6 h, so set-to-set
+// wobble doesn't flip it. Rising/dropping needs ≥0.15 m (~0.5 ft) and ≥8% change across 6 h.
 type Trend = 'up' | 'down' | 'flat';
 const TREND_COLORS = { up: '#22c55e', down: '#ff9500' };
-const TREND_WORD: Record<Trend, string> = { up: 'RISING', down: 'DROPPING', flat: 'STEADY' };
+const TREND_WORD: Record<Trend, string> = { up: 'RISING', down: 'DROPPING', flat: 'HOLDING' };
 const avg = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
-function heightPts(rows: BuoyReading[] | undefined) {
-  return (rows ?? [])
+function swellTrend(rows: BuoyReading[] | undefined): Trend | null {
+  const all = (rows ?? [])
     .map(r => ({ t: r.timestamp.getTime(), h: r.SwH ?? r.WVHT }))
     .filter((p): p is { t: number; h: number } => p.h != null && !isNaN(p.t));
-}
-function classify(diff: number, base: number, minAbs: number, minRel: number): Trend {
-  return Math.abs(diff) >= minAbs && base > 0 && Math.abs(diff) / base >= minRel ? (diff > 0 ? 'up' : 'down') : 'flat';
-}
-function shortTrend(rows: BuoyReading[] | undefined): Trend | null {
-  const pts = heightPts(rows);
-  if (pts.length < 4) return null;
-  const latest = Math.max(...pts.map(p => p.t));
-  const recent = pts.filter(p => p.t > latest - 3 * HOUR_MS).map(p => p.h);
-  const prior = pts.filter(p => p.t <= latest - 3 * HOUR_MS && p.t > latest - 6 * HOUR_MS).map(p => p.h);
-  if (recent.length < 2 || prior.length < 2) return null;
-  return classify(avg(recent) - avg(prior), avg(prior), 0.1, 0.08);
-}
-function longTrend(rows: BuoyReading[] | undefined): Trend | null {
-  const all = heightPts(rows);
-  if (all.length < 8) return null;
+  if (all.length < 4) return null;
   const latest = Math.max(...all.map(p => p.t));
-  const pts = all.filter(p => p.t > latest - 24 * HOUR_MS);
-  if (pts.length < 8) return null;
+  const pts = all.filter(p => p.t > latest - 6 * HOUR_MS);
+  if (pts.length < 4) return null;
   const xs = pts.map(p => (p.t - latest) / HOUR_MS), ys = pts.map(p => p.h);
   const mx = avg(xs), my = avg(ys);
   let num = 0, den = 0;
   for (let i = 0; i < xs.length; i++) { num += (xs[i] - mx) * (ys[i] - my); den += (xs[i] - mx) ** 2; }
-  if (den === 0) return null;
-  return classify((num / den) * 24, my, 0.15, 0.10);
+  if (den === 0 || my <= 0) return null;
+  const change6 = (num / den) * 6;
+  return Math.abs(change6) >= 0.15 && Math.abs(change6) / my >= 0.08 ? (change6 > 0 ? 'up' : 'down') : 'flat';
 }
 type ExtraLine = { text: string; color: string | null; bold: boolean; trend: Trend | null; isTime: boolean };
 
@@ -448,10 +434,8 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
       if (isl && eta && displayOptions.time) {
         extras.push({ text: `${isl.name.toUpperCase()} ${formatHawaiiTime(new Date(eta.ms))}${eta.viaNW ? ' ·NW' : ''}`, color: null, bold: true, trend: null, isTime: true });
       }
-      const lt = longTrend(nearshoreHistory?.[station.id]);
-      const st = shortTrend(nearshoreHistory?.[station.id]);
-      if (lt) extras.push({ text: `24H ${TREND_WORD[lt]}`, color: lt === 'flat' ? null : TREND_COLORS[lt], bold: true, trend: lt, isTime: false });
-      if (st) extras.push({ text: `3H ${TREND_WORD[st]}`, color: st === 'flat' ? null : TREND_COLORS[st], bold: false, trend: st, isTime: false });
+      const tr = swellTrend(nearshoreHistory?.[station.id]);
+      if (tr) extras.push({ text: TREND_WORD[tr], color: tr === 'flat' ? null : TREND_COLORS[tr], bold: true, trend: tr, isTime: false });
     }
     const dir = offline ? null : (sourceDirection ?? null);
     const travelDeg = dir !== null ? (dir + 180) % 360 : null;
@@ -636,7 +620,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
             const tx = left - 6, cy = ty - fx * 0.35;
             const tri = e.trend === 'up' ? `${tx},${cy - 4} ${tx + 4},${cy + 3} ${tx - 4},${cy + 3}`
               : e.trend === 'down' ? `${tx},${cy + 4} ${tx + 4},${cy - 3} ${tx - 4},${cy - 3}`
-              : e.trend === 'flat' ? `${tx - 4},${cy - 1} ${tx + 4},${cy - 1} ${tx + 4},${cy + 1} ${tx - 4},${cy + 1}` : null;
+              : e.trend === 'flat' ? `${tx + 4},${cy} ${tx - 3},${cy - 4} ${tx - 3},${cy + 4}` : null;
             return (
               <G key={e.text} transform={at('time')}>
                 {tri ? <Polygon points={tri} fill={color} /> : null}

@@ -322,3 +322,11 @@ export function islandLagFromWaimeaH(id: IslandId): number {
 export function nwToWaimeaH(dirDeg: number | null): number {
   return NW_TO_WAIMEA_H[sector16(dirDeg)] ?? 9;
 }
+
+/** Respell words the iPhone voice says wrong ("buoy" → BOO-ee, "BUDAT" → boo-dat). Spoken text only. */
+export function forSpeech(text: string): string {
+  return text
+    .replace(/\bbuoys\b/gi, 'boo-ees')
+    .replace(/\bbuoy\b/gi, 'boo-ee')
+    .replace(/\bBUDAT\b/gi, 'boo-dat');
+}

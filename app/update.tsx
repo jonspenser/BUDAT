@@ -7,7 +7,7 @@ import { useTheme } from '../hooks/useTheme';
 import { useHomeIsland } from '../hooks/useHomeIsland';
 import { ISLANDS, getIsland } from '../constants/islands';
 import { fetchBuoyRows, BuoyReading } from '../hooks/useBuoyData';
-import { buildSwellUpdate, stationsFor, SwellUpdate } from '../utils/swellUpdate';
+import { buildSwellUpdate, stationsFor, SwellUpdate, forSpeech } from '../utils/swellUpdate';
 
 const HOUR = 3600_000;
 
@@ -58,7 +58,7 @@ export default function SwellUpdateScreen() {
     if (!update) return;
     if (speaking) { Speech.stop(); setSpeaking(false); return; }
     setSpeaking(true);
-    Speech.speak(update.text, {
+    Speech.speak(forSpeech(update.text), {
       language: 'en-US',
       rate: 0.95,
       onDone: () => setSpeaking(false),
