@@ -110,7 +110,7 @@ type Trend = 'up' | 'down' | 'flat';
 const TREND_COLORS = { up: '#22c55e', down: '#ef4444' };
 const TREND_WORD: Record<Trend, string> = { up: 'RISING', down: 'DROPPING', flat: 'HOLDING' };
 const avg = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
-function swellTrend(rows: BuoyReading[] | undefined): Trend | null {
+export function swellTrend(rows: BuoyReading[] | undefined): Trend | null {
   const all = (rows ?? [])
     .map(r => ({ t: r.timestamp.getTime(), h: r.SwH ?? r.WVHT }))
     .filter((p): p is { t: number; h: number } => p.h != null && !isNaN(p.t));
@@ -432,10 +432,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     const extras: ExtraLine[] = [];
     const tr = ts ? swellTrend(nearshoreHistory?.[station.id]) : null;
     if (tr) extras.push({ kind: 'trend', text: '', color: tr === 'flat' ? null : TREND_COLORS[tr], trend: tr });
-    // The buoy's own readings win: if it's still rising, its peak can't be behind it.
-    const pk = !isHistorical ? peakTimes?.[station.id] : undefined;
-    let peak = pk?.text;
-    if (pk && tr === 'up' && (pk.text.startsWith('PEAKED') || (pk.t != null && pk.t <= Date.now() + 30 * 60_000))) peak = 'PEAK SOON';
+    const peak = !isHistorical ? peakTimes?.[station.id]?.text : undefined;
     if (peak) extras.push({ kind: 'peak', text: d?.projected && peak.startsWith('PEAK ') && !peak.includes('~') && peak !== 'PEAK SOON' ? peak.replace('PEAK ', 'PEAK ~') : peak, color: null, trend: null });
     const dir = offline ? null : (sourceDirection ?? null);
     const travelDeg = dir !== null ? (dir + 180) % 360 : null;

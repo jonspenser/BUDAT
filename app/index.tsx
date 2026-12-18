@@ -45,11 +45,13 @@ import { Theme } from '../constants/colors';
 import { useSelectedStation } from '../hooks/useSelectedStation';
 import { useGPSStation } from '../hooks/useGPSStation';
 import { blendAt, predictHiLo, hawaiiToday } from '../utils/preciseTide';
-import HawaiiMap, { BuoyDisplayOptions } from '../components/HawaiiMap';
+import HawaiiMap, { BuoyDisplayOptions, swellTrend } from '../components/HawaiiMap';
 import { router } from 'expo-router';
 import { ISLANDS, IslandId } from '../constants/islands';
 import { useHomeIsland } from '../hooks/useHomeIsland';
-import { projectIslandBuoy, projectIslandHistory, peakLabels } from '../utils/swellUpdate';
+import { projectIslandBuoy, projectIslandHistory, peakLabels, nwSwellKey, peakClock, islandLagFromWaimeaH, nwToWaimeaH } from '../utils/swellUpdate';
+import { revisedPeak } from '../utils/projectionLog';
+import { ProjectionRecord, loadProjectionLog, saveProjectionLog, updateProjectionLog, correctionFor } from '../utils/projectionLog';
 import BuoyReadingsPanel from '../components/BuoyReadingsPanel';
 import { syncWidgetTideStation } from '../utils/widgetSync';
 import HistoricalDateEntry, { HistoricalDate } from '../components/HistoricalDateEntry';
@@ -1437,9 +1439,64 @@ export default function HomeScreen() {
     }
     return out;
   }, [projectOffline, nearshoreHistory, liveNearshoreData]);
-  // Projected peak time for each buoy (same logic as the ▶ UPDATE screen).
+  // Projected peak time for each buoy (same logic as the ▶ UPDATE screen), shifted by
+  // what BUDAT has learned from past misses (utils/projectionLog.ts).
+  const [projLog, setProjLog] = useState<ProjectionRecord[] | null>(null);
+  useEffect(() => { loadProjectionLog().then(setProjLog); }, []);
+  const swellKey = useMemo(() => nwSwellKey(nearshoreHistory), [nearshoreHistory]);
+  useEffect(() => {
+    if (!projLog) return;
+    const raw = peakLabels(nearshoreHistory, ISLANDS);
+    const { log, changed } = updateProjectionLog(projLog, raw, swellKey?.key ?? null, Date.now(), swellKey?.sector);
+    if (changed) { setProjLog(log); saveProjectionLog(log); }
+  }, [nearshoreHistory, swellKey, projLog]);
   const peakTimes = useMemo(() => {
-    const labels = peakLabels(nearshoreHistory, ISLANDS);
+    const shiftH: Record<string, number> = {};
+    if (projLog) for (const st of NEARSHORE_STATIONS) {
+      const c = correctionFor(projLog, st.id, swellKey?.sector);
+      if (c) shiftH[st.id] = c.hours;
+    }
+    const now = Date.now();
+    const labels = peakLabels(nearshoreHistory, ISLANDS, now, shiftH);
+    // Swell reaches the buoys in order: NW → Hanalei → Waimea → Pauwela → Hilo.
+    // Only the first buoy that's still rising says PEAK SOON; each buoy after it
+    // gets a time no earlier than the one before it plus the measured lag.
+    const nwRows = nearshoreHistory['51001'];
+    const nwDir = nwRows?.length ? (nwRows[nwRows.length - 1].SwD ?? nwRows[nwRows.length - 1].MWD) : null;
+    const chain: [string, number][] = [
+      ['51001', -nwToWaimeaH(nwDir)],
+      ['51208', islandLagFromWaimeaH('kauai')],
+      ['51201', 0],
+      ['51205', islandLagFromWaimeaH('maui')],
+      ['51206', islandLagFromWaimeaH('bigisland')],
+    ];
+    let prev = null as { t: number; lag: number } | null;
+    let soonUsed = false;
+    for (const [id, lag] of chain) {
+      const L = labels[id];
+      const rising = swellTrend(liveNearshoreHistory[id]) === 'up';
+      const floor: number | null = prev ? prev.t + (lag - prev.lag) * 3600_000 : null;
+      if (rising && L && (L.text.startsWith('PEAKED') || (L.t != null && L.t <= now + 30 * 60_000))) {
+        if (!soonUsed) {
+          soonUsed = true;
+          labels[id] = { ...L, text: 'PEAK SOON' };
+          prev = { t: revisedPeak(liveNearshoreHistory[id], now) ?? now + 3600_000, lag };
+          continue;
+        }
+        const t = Math.max(floor ?? now + 3600_000, now + 3600_000);
+        labels[id] = { ...L, text: `PEAK ~${peakClock(t, now)}`, t };
+        prev = { t, lag };
+        continue;
+      }
+      if (L && L.t != null) {
+        if (floor != null && L.t < floor && L.kind !== 'past') {
+          labels[id] = { ...L, text: `PEAK ~${peakClock(floor, now)}`, t: floor };
+          prev = { t: floor, lag };
+        } else prev = { t: L.t, lag };
+      } else if (floor != null && soonUsed && !L) {
+        prev = { t: floor, lag };
+      }
+    }
     delete labels['51001']; // NW label sits at the top edge; no room for a peak line
     // Offline island buoys only get a (projected) peak when projected readings are on.
     for (const id of ['51208', '51205', '51206']) {
@@ -1447,7 +1504,7 @@ export default function HomeScreen() {
       if (!r || (!r.projected && isOffline(r.timestamp))) delete labels[id];
     }
     return labels;
-  }, [nearshoreHistory, liveNearshoreData]);
+  }, [nearshoreHistory, liveNearshoreData, liveNearshoreHistory, projLog, swellKey]);
   const displayedNearshoreData = historicalMode && historicalQueryDate ? historicalData : liveNearshoreData;
   const selectedBuoyAlert = buoyAlerts.find(alert => alert.stationId === selectedAlertBuoyId)
     ?? defaultBuoyAlert(selectedAlertBuoyId);

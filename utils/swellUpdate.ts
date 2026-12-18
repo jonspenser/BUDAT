@@ -437,8 +437,10 @@ export function peakLabels(
   rowsByStation: Record<string, BuoyReading[] | undefined>,
   islands: Island[],
   now: number = Date.now(),
-): Record<string, { text: string; t: number | null }> {
-  const out: Record<string, { text: string; t: number | null }> = {};
+  /** Learned shift in hours per buoy (from utils/projectionLog), applied to projections. */
+  shiftH: Record<string, number> = {},
+): Record<string, { text: string; t: number | null; kind: string }> {
+  const out: Record<string, { text: string; t: number | null; kind: string }> = {};
   const label = (g: PeakGuess): string | null => {
     switch (g.kind) {
       case 'past': return `PEAKED ${shortClock(g.t, now)}`;
@@ -460,9 +462,10 @@ export function peakLabels(
   else if (nwPeak) waimea = { kind: 'at', t: nwPeak.t + leadH * HOUR };
   else if (nwTrend === 'building') waimea = { kind: 'notBefore', t: now + leadH * HOUR };
 
-  const set = (id: string, g: PeakGuess) => {
+  const set = (id: string, g0: PeakGuess) => {
+    const g = g0.kind === 'at' || g0.kind === 'notBefore' ? shift(g0, shiftH[id] ?? 0) : g0;
     const l = label(g);
-    if (l) out[id] = { text: l, t: g.kind === 'none' || g.kind === 'building' ? null : g.t };
+    if (l) out[id] = { text: l, t: 't' in g ? g.t : null, kind: g0.kind };
   };
   if (nwPeak) set(NW_BUOY, { kind: 'past', t: nwPeak.t });
   set(WAIMEA, waimea);
@@ -480,4 +483,21 @@ export function peakLabels(
     if (p) set(id, { kind: 'past', t: p.t });
   }
   return out;
+}
+
+/** The NW buoy's clear past peak (hour-rounded) and swell sector: identifies the swell being projected. */
+export function nwSwellKey(
+  rowsByStation: Record<string, BuoyReading[] | undefined>,
+  now: number = Date.now(),
+): { key: number; sector: string } | null {
+  const nw = toPoints(rowsByStation[NW_BUOY]);
+  if (!isFresh(nw, now)) return null;
+  const p = pastPeak(nw);
+  if (!p) return null;
+  return { key: Math.round(p.t / HOUR) * HOUR, sector: sector16(nw[nw.length - 1].dir) };
+}
+
+/** Short Hawaii clock for peak labels ("4 PM", "TMRW 2 AM"). */
+export function peakClock(t: number, now: number = Date.now()): string {
+  return shortClock(t, now);
 }

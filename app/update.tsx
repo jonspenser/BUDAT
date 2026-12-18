@@ -7,7 +7,12 @@ import { useTheme } from '../hooks/useTheme';
 import { useHomeIsland } from '../hooks/useHomeIsland';
 import { ISLANDS, getIsland } from '../constants/islands';
 import { fetchBuoyRows, BuoyReading } from '../hooks/useBuoyData';
-import { buildSwellUpdate, stationsFor, SwellUpdate, forSpeech } from '../utils/swellUpdate';
+import { buildSwellUpdate, stationsFor, SwellUpdate, forSpeech, peakClock, nwSwellKey } from '../utils/swellUpdate';
+import { NEARSHORE_STATIONS } from '../constants/buoys';
+import { ProjectionRecord, loadProjectionLog, finishedProjections, correctionFor, revisedPeak } from '../utils/projectionLog';
+
+const buoyName = (id: string) => (NEARSHORE_STATIONS.find(s => s.id === id)?.name ?? id).replace(' BUOY', '');
+const fmtH = (h: number) => `${Math.abs(h) < 1 ? Math.round(Math.abs(h) * 60) + ' min' : Math.abs(h).toFixed(1).replace(/\.0$/, '') + ' h'}`;
 
 const HOUR = 3600_000;
 
@@ -30,11 +35,13 @@ export default function SwellUpdateScreen() {
   const [loading, setLoading] = useState(true);
   const [speaking, setSpeaking] = useState(false);
   const rowsRef = useRef<Record<string, BuoyReading[] | undefined>>({});
+  const [projLog, setProjLog] = useState<ProjectionRecord[]>([]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     rowsRef.current = await loadRows(stationsFor(island));
     setUpdate(buildSwellUpdate(island, rowsRef.current));
+    setProjLog(await loadProjectionLog());
     setLoading(false);
   }, [island]);
 
@@ -113,6 +120,32 @@ export default function SwellUpdateScreen() {
               {update.estimated ? ' Readings marked as estimates come from nearby buoys, because that buoy is offline.' : ''}
               {' '}Peak times are based on past swells and can be off by a few hours.
             </Text>
+            {(() => {
+              // Peak check: how past projections did, what BUDAT has learned, and revised peaks.
+              const now = Date.now();
+              const sector = nwSwellKey(rowsRef.current)?.sector;
+              const done = finishedProjections(projLog).slice(0, 4);
+              const learned = Array.from(new Set(projLog.filter(r => r.actualT != null).map(r => r.buoyId)))
+                .map(id => ({ id, c: correctionFor(projLog, id, sector) }))
+                .filter(x => x.c && Math.abs(x.c.hours) >= 0.25);
+              const revised = stationsFor(island).filter(id => id !== '51001' && id !== '51101')
+                .map(id => ({ id, t: revisedPeak(rowsRef.current[id], now) }))
+                .filter((x): x is { id: string; t: number } => x.t != null);
+              const lines: string[] = [];
+              for (const r of revised) lines.push(`${buoyName(r.id)} is still climbing. From how its rise is leveling off, the revised peak is around ${peakClock(r.t, now)}.`);
+              for (const r of done) {
+                const miss = (r.actualT! - r.projectedT) / 3600_000;
+                lines.push(`${buoyName(r.buoyId)}: projected ${peakClock(r.projectedT, now)}, actual ${peakClock(r.actualT!, now)}${Math.abs(miss) < 0.5 ? ', on time.' : ` (${fmtH(miss)} ${miss > 0 ? 'late' : 'early'}).`}`);
+              }
+              for (const { id, c } of learned) lines.push(`Learned: ${buoyName(id)} projections now shift ${c!.hours > 0 ? 'later' : 'earlier'} by ${fmtH(c!.hours)} (average of the last ${c!.samples} swell${c!.samples > 1 ? 's' : ''}${c!.bySector ? ` from the ${sector}` : ''}).`);
+              if (!lines.length) lines.push('No peak projections have been checked yet. Each time a buoy actually peaks, BUDAT compares it with what it projected and adjusts future projections for that buoy.');
+              return (
+                <View style={{ marginTop: 22 }}>
+                  <Text style={[styles.title, { color: theme.accent, marginBottom: 8 }]}>PEAK CHECK</Text>
+                  {lines.map((l, i) => <Text key={i} style={[styles.foot, { color: theme.muted, marginTop: 4 }]}>{l}</Text>)}
+                </View>
+              );
+            })()}
           </>
         ) : null}
       </ScrollView>
