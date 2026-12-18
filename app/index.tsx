@@ -1993,7 +1993,7 @@ export default function HomeScreen() {
             </TouchableOpacity>
 
             <Text style={[styles.settingsLabel, { color: theme.accent }]}>MY ISLAND</Text>
-            <Text style={[styles.settingsHelp, { color: theme.muted }]}>BUDAT will project when buoy readings will reach this island, shown under the Waimea Bay time. The swell update uses it too.</Text>
+            <Text style={[styles.settingsHelp, { color: theme.muted }]}>BUDAT will project when buoy readings will reach this island. The ▶ UPDATE screen uses it.</Text>
             <View style={styles.islandRow}>
               {ISLANDS.map(isl => (
                 <TouchableOpacity
