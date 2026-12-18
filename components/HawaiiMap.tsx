@@ -429,13 +429,13 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     const ts   = offline || isHistorical ? '' : formatHawaiiTime(d!.timestamp);
     const extras: ExtraLine[] = [];
     if (station.id === '51201' && ts && !d?.projected) {
+      const tr = swellTrend(nearshoreHistory?.[station.id]);
+      if (tr) extras.push({ text: TREND_WORD[tr], color: tr === 'flat' ? null : TREND_COLORS[tr], bold: true, trend: tr, isTime: false });
       const isl = islandById(homeIsland);
       const eta = isl ? islandArrival(isl.id, d, nearshoreData['51001']) : null;
       if (isl && eta && displayOptions.time) {
         extras.push({ text: `${isl.name.toUpperCase()} ${formatHawaiiTime(new Date(eta.ms))}${eta.viaNW ? ' ·NW' : ''}`, color: null, bold: false, trend: null, isTime: true });
       }
-      const tr = swellTrend(nearshoreHistory?.[station.id]);
-      if (tr) extras.push({ text: TREND_WORD[tr], color: tr === 'flat' ? null : TREND_COLORS[tr], bold: true, trend: tr, isTime: false });
     }
     const dir = offline ? null : (sourceDirection ?? null);
     const travelDeg = dir !== null ? (dir + 180) % 360 : null;
@@ -501,8 +501,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     let extraYs: number[] = [];
     if (extras.length) {
       if (station.timeTop && !station.labelSide) {
-        // Waimea's time stays right above the name; the island time sits just above
-        // it, and the trend above that.
+        // Top→bottom: island time, trend, Waimea time, name.
         extraYs = extras.map((_, i) => tsY - (i + 1) * extraGap);
       } else {
         extraYs = extras.map((_, i) => tsY + (i + 1) * extraGap);
