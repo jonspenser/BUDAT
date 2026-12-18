@@ -1794,6 +1794,7 @@ export default function HomeScreen() {
           selectedId: selectedStation.id,
           gpsMode,
           locationName: gpsMode ? gpsPlaceName : null,
+          island: gpsMode && gpsBeach ? gpsBeach.island : selectedStation.island,
           onSelect: id => {
             chooseStationManually();
             const st = HAWAII_STATIONS.find(x => x.id === id);

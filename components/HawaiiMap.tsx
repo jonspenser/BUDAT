@@ -53,7 +53,7 @@ interface Props {
   editBuoyId?: string | null;
   buoyLabelOffsets?: Record<string, Partial<Record<MovableBuoyItem, { x: number; y: number }>>>;
   onLabelDrag?: (id: string, offsets: Partial<Record<MovableBuoyItem, { x: number; y: number }>>) => void;
-  tidePick?: { stations: HawaiiStation[]; selectedId: string | null; onSelect: (id: string) => void; onGPS: () => void; onClose: () => void; gpsMode: boolean; locationName?: string | null } | null;
+  tidePick?: { stations: HawaiiStation[]; selectedId: string | null; onSelect: (id: string) => void; onGPS: () => void; onClose: () => void; gpsMode: boolean; locationName?: string | null; island?: string | null } | null;
 }
 
 type MovableBuoyItem = 'title' | 'time' | 'swell' | 'degrees' | 'arrows';
@@ -163,7 +163,13 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
   // Tide picker: first the whole chain (tap an island), then that island
   // zoomed in with its stations named.
   const [pickIsland, setPickIsland] = useState<string | null>(null);
-  useEffect(() => { if (!picking) setPickIsland(null); }, [picking]);
+  // The picker opens straight onto the island you're on (or last chose).
+  useEffect(() => {
+    if (!picking) { setPickIsland(null); return; }
+    const want = tidePick?.island && PICK_ISLANDS.some(i => i.name === tidePick.island) ? tidePick.island : 'MAUI';
+    setPickIsland(want);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picking]);
   // Zoomed island view: real coastlines (lon/lat). The base map squeezes
   // north-south a little to match its art; here the island gets its true
   // shape, stretched about its own middle latitude.
@@ -240,8 +246,8 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
     }
     // Leave room for the buttons at the top and labels around the coast.
     const fill = pickIsland ? 0.55 : 0.7;
-    const z = Math.min(PICK_MAX_ZOOM, fill * Math.min(width / (x1 - x0), (height - 60) / (y1 - y0)));
-    const v = { zoom: z, tx: width / 2 - ((x0 + x1) / 2) * z, ty: 30 + (height - 30) / 2 - ((y0 + y1) / 2) * z };
+    const z = Math.min(PICK_MAX_ZOOM, fill * Math.min(width / (x1 - x0), (height - 90) / (y1 - y0)));
+    const v = { zoom: z, tx: width / 2 - ((x0 + x1) / 2) * z, ty: 50 + (height - 50) / 2 - ((y0 + y1) / 2) * z };
     setView(v);
     setPickRef(v);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -605,7 +611,7 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
               const t = isNaN(hh) ? '' : ` ${hh % 12 || 12}:${String(mm).padStart(2, '0')}${hh >= 12 ? 'P' : 'A'}`;
               return `${kind} ${g.ft.toFixed(1)}FT${t}`;
             };
-            const bounds: Box = { x0: 4, y0: 60, x1: width - 4, y1: height - 4 };
+            const bounds: Box = { x0: 4, y0: 80, x1: width - 4, y1: height - 4 };
             const dots = sts.map(st => {
               // NOAA's position, put on the nearest point of the coastline.
               const [px, py] = toScreen(st.lon, st.lat);
@@ -809,15 +815,24 @@ function HawaiiMap({ width, height, nearshoreStations, nearshoreData, theme, swe
             <Pressable onPress={tidePick.onGPS} style={{ borderWidth: 1, borderColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: tidePick.gpsMode ? theme.accentDim : theme.background }}>
               <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>{tidePick.locationName ? `◉ ${tidePick.locationName}` : 'CHOOSE LOCATION'}</Text>
             </Pressable>
-            <Pressable onPress={pickIsland ? () => setPickIsland(null) : tidePick.onClose} style={{ borderWidth: 1, borderColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: theme.background }}>
-              <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>{pickIsland ? '‹ ISLANDS' : 'CLOSE'}</Text>
+            <Pressable onPress={tidePick.onClose} style={{ borderWidth: 1, borderColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: theme.background }}>
+              <Text style={{ color: theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 11, letterSpacing: 1 }}>CLOSE</Text>
             </Pressable>
           </View>
         ) : null}
         {tidePick ? (
-          <Text pointerEvents="none" style={{ position: 'absolute', top: 44, left: 0, right: 0, textAlign: 'center', color: theme.muted, fontFamily: 'Courier', fontSize: 10, letterSpacing: 1 }}>
-            {pickIsland ? 'TAP A STATION' : 'TAP AN ISLAND'}
-          </Text>
+          // Switch islands here; the selected one is filled in.
+          <View style={{ position: 'absolute', top: 42, left: 8, right: 8, flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 6 }}>
+            {PICK_ISLANDS.map(isl => {
+              const on = isl.name === pickIsland;
+              return (
+                <Pressable key={isl.name} onPress={() => setPickIsland(isl.name)} hitSlop={6}
+                  style={{ paddingHorizontal: 7, paddingVertical: 4, borderWidth: 1, borderColor: on ? theme.accent : theme.accentDim, backgroundColor: on ? theme.accent : theme.background }}>
+                  <Text style={{ color: on ? theme.background : theme.accent, fontFamily: 'Courier', fontWeight: '900', fontSize: 10, letterSpacing: 1 }}>{isl.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
         ) : null}
       </View>
     </GestureDetector>
