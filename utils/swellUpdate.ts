@@ -10,6 +10,7 @@
 //   Pauwela (51205) vs Waimea, same swells (n=19): peaks ~4.4 h later, ~1.0× height
 //   Hilo (51206) vs Waimea: lead from 51001 ~18 h vs 9 h → ~9 h later, ~0.85× height
 //   Molokai has no north-shore buoy: timing interpolated between Waimea and Pauwela (~3 h later)
+//   Lanai has no north-shore buoy either: estimated ~3.5 h after Waimea (distance along a NW swell)
 
 import type { BuoyReading } from '../hooks/useBuoyData';
 import type { Island, IslandId } from '../constants/islands';
@@ -27,6 +28,7 @@ const FROM_WAIMEA: Record<IslandId, { lagH: number; ratio: number | null }> = {
   kauai:     { lagH: -2,  ratio: 1.15 },
   oahu:      { lagH: 0,   ratio: 1 },
   molokai:   { lagH: 3,   ratio: null },
+  lanai:     { lagH: 3.5, ratio: null }, // estimate: no north-shore buoy; between Molokai and Pauwela along a NW swell, partly shadowed by Molokai
   maui:      { lagH: 4.4, ratio: 1.02 },
   bigisland: { lagH: 9,   ratio: 0.85 },
 };
