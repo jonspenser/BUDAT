@@ -19,7 +19,7 @@ function swellBrief(s: Swell, now: number, forecast = false): string {
     const shores = s.originId === 'fcS' ? 'south shores' : 'north shores';
     return `${what} forecast to reach the ${shores} around ${dayClock(s.firstSeen, now)}, ${date(s.firstSeen)}, peaking near ${s.peakFt.toFixed(1)}ft.`;
   }
-  if (s.status === 'faded') return `${what} that peaked at ${s.peakFt.toFixed(1)}ft around ${date(s.peakAt)}, now faded.`;
+  if (s.status === 'faded') return `${what} at ${s.peakFt.toFixed(1)}ft around ${date(s.peakAt)}, now faded.`;
   const size = `${s.hsFt.toFixed(1)}ft at ${Math.round(s.tp)}s`;
   const at = mauiArrival(s);
   if (at == null) return `${what} (${size}) in the water, not aimed at Maui.`;
